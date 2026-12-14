@@ -1,12 +1,14 @@
 import { NextResponse } from 'next/server';
-import { demoStore } from '@/lib/demo-store';
+import { dataStore } from '@/lib/data-store';
+
+export const dynamic = 'force-dynamic';
 
 export async function GET(
   request: Request,
   { params }: { params: { qrId: string } }
 ) {
   try {
-    const pet = demoStore.getPetByQrId(params.qrId);
+    const pet = await dataStore.getPetByQrId(params.qrId);
     if (!pet || !pet.publicProfile) {
       return NextResponse.json(
         { success: false, error: 'Pet profile not found' },

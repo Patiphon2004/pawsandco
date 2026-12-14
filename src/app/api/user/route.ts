@@ -1,9 +1,12 @@
 import { NextResponse } from 'next/server';
-import { demoStore } from '@/lib/demo-store';
+import { dataStore } from '@/lib/data-store';
+
+export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
-    const user = demoStore.getUsers()[0];
+    const users = await dataStore.getUsers();
+    const user = users[0];
     return NextResponse.json({
       success: true,
       data: user,
@@ -19,7 +22,7 @@ export async function GET() {
 export async function PUT(request: Request) {
   try {
     const body = await request.json();
-    const updated = demoStore.updateUser('usr_demo_01', body);
+    const updated = await dataStore.updateUser('usr_demo_01', body);
     return NextResponse.json({
       success: true,
       data: updated,

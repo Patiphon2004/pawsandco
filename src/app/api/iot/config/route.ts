@@ -1,4 +1,4 @@
-import { demoStore } from '@/lib/demo-store';
+import { dataStore } from '@/lib/data-store';
 import {
   formatZodIssues,
   getDeviceConfig,
@@ -21,7 +21,7 @@ export async function GET(request: Request) {
   const auth = verifyDeviceRequest(request, deviceId);
   if (!auth.ok) return auth.response;
 
-  const config = getDeviceConfig(deviceId);
+  const config = await getDeviceConfig(deviceId);
   if (!config) {
     return iotJson({ success: false, error: 'DEVICE_NOT_FOUND' }, 404);
   }
@@ -57,18 +57,18 @@ export async function PUT(request: Request) {
   const auth = verifyDeviceRequest(request, parsed.data.deviceId);
   if (!auth.ok) return auth.response;
 
-  const device = demoStore.getDeviceById(parsed.data.deviceId);
+  const device = await dataStore.getDeviceById(parsed.data.deviceId);
   if (!device) {
     return iotJson({ success: false, error: 'DEVICE_NOT_FOUND' }, 404);
   }
 
-  const pet = demoStore.getPetByDeviceId(parsed.data.deviceId);
+  const pet = await dataStore.getPetByDeviceId(parsed.data.deviceId);
   if (pet && parsed.data.powerSaveMode !== undefined) {
-    demoStore.updatePet(pet.id, { batterySaver: parsed.data.powerSaveMode });
+    await dataStore.updatePet(pet.id, { batterySaver: parsed.data.powerSaveMode });
   }
 
-  const currentDevice = demoStore.getDeviceById(parsed.data.deviceId) || device;
-  demoStore.updateDevice(parsed.data.deviceId, {
+  const currentDevice = (await dataStore.getDeviceById(parsed.data.deviceId)) || device;
+  await dataStore.updateDevice(parsed.data.deviceId, {
     updateIntervalSeconds: parsed.data.updateIntervalSeconds ?? currentDevice.updateIntervalSeconds,
     powerSaveMode: parsed.data.powerSaveMode ?? currentDevice.powerSaveMode,
   });
@@ -77,7 +77,7 @@ export async function PUT(request: Request) {
     success: true,
     data: {
       serverTime: new Date().toISOString(),
-      config: getDeviceConfig(parsed.data.deviceId),
+      config: await getDeviceConfig(parsed.data.deviceId),
     },
   });
 }

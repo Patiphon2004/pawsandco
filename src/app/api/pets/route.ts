@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
-import { demoStore } from '@/lib/demo-store';
+import { dataStore } from '@/lib/data-store';
 import { cookies } from 'next/headers';
 import { verifyJWT } from '@/lib/auth';
+
+export const dynamic = 'force-dynamic';
 
 async function getUserId() {
   const token = cookies().get('paws_auth_token')?.value;
@@ -12,7 +14,7 @@ async function getUserId() {
 
 export async function GET() {
   try {
-    const pets = demoStore.getPets(await getUserId());
+    const pets = await dataStore.getPets(await getUserId());
     return NextResponse.json({
       success: true,
       data: pets,
@@ -49,7 +51,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const newPet = demoStore.createPet({
+    const newPet = await dataStore.createPet({
       userId: await getUserId(),
       name,
       species: species || 'DOG',

@@ -1,4 +1,4 @@
-import { demoStore } from '@/lib/demo-store';
+import { dataStore } from '@/lib/data-store';
 import {
   formatZodIssues,
   evaluateGeofence,
@@ -47,12 +47,12 @@ export async function POST(request: Request) {
   const auth = verifyDeviceRequest(request, input.deviceId);
   if (!auth.ok) return auth.response;
 
-  const device = demoStore.getDeviceById(input.deviceId);
+  const device = await dataStore.getDeviceById(input.deviceId);
   if (!device) {
     return iotJson({ success: false, error: 'DEVICE_NOT_FOUND' }, 404);
   }
 
-  const pet = demoStore.getPetByDeviceId(input.deviceId);
+  const pet = await dataStore.getPetByDeviceId(input.deviceId);
   if (!pet) {
     return iotJson({
       success: false,
@@ -70,7 +70,7 @@ export async function POST(request: Request) {
   }
 
   if (input.messageId) {
-    const existing = demoStore.getLocationByMessageId(input.deviceId, input.messageId);
+    const existing = await dataStore.getLocationByMessageId(input.deviceId, input.messageId);
     if (existing) {
       return iotJson({
         success: true,
@@ -80,7 +80,7 @@ export async function POST(request: Request) {
           telemetryId: existing.id,
           serverTime: new Date().toISOString(),
           protocolVersion: IOT_PROTOCOL_VERSION,
-          config: getDeviceConfig(input.deviceId),
+          config: await getDeviceConfig(input.deviceId),
         },
       });
     }
@@ -132,7 +132,7 @@ export async function POST(request: Request) {
       }
     } else {
       // Keep device online via telemetry update, but do not corrupt the map with a bad cold-start fix.
-      const updatedDevice = demoStore.updateDevice(input.deviceId, {
+      const updatedDevice = await dataStore.updateDevice(input.deviceId, {
         batteryLevel,
         batteryVoltage: input.batteryVoltage ?? device.batteryVoltage,
         signalStrength,
@@ -143,8 +143,8 @@ export async function POST(request: Request) {
         gpsStatus: 'SEARCHING',
         bluetooth: input.bluetooth ?? device.bluetooth,
       });
-      if (updatedDevice) {
-        demoStore.updatePet(pet.id, { device: updatedDevice });
+      if (updatedDevice && !dataStore.isPostgres()) {
+        await dataStore.updatePet(pet.id, { device: updatedDevice });
       }
 
       return iotJson({
@@ -157,13 +157,13 @@ export async function POST(request: Request) {
           pairedPetId: pet.id,
           serverTime,
           protocolVersion: IOT_PROTOCOL_VERSION,
-          config: getDeviceConfig(input.deviceId),
+          config: await getDeviceConfig(input.deviceId),
         },
       });
     }
   } else if (finalLocationSource === 'GPS' || finalLocationSource === 'GPS_BLE') {
     // Auto-learn nearby BLE & Wi-Fi fingerprints whenever we receive a clean GPS fix
-    learnIndoorFingerprint({
+    await learnIndoorFingerprint({
       petId: pet.id,
       latitude: finalLat,
       longitude: finalLng,
@@ -172,9 +172,9 @@ export async function POST(request: Request) {
     });
   }
 
-  const geofence = evaluateGeofence(pet.id, finalLat, finalLng);
+  const geofence = await evaluateGeofence(pet.id, finalLat, finalLng);
   const previousGeofence = pet.latestLocation
-    ? evaluateGeofence(pet.id, pet.latestLocation.latitude, pet.latestLocation.longitude)
+    ? await evaluateGeofence(pet.id, pet.latestLocation.latitude, pet.latestLocation.longitude)
     : null;
   const geofenceTransition: LocationEventType | null = previousGeofence
     ? previousGeofence.insideSafeZone && !geofence.insideSafeZone
@@ -187,7 +187,7 @@ export async function POST(request: Request) {
     || geofenceTransition
     || (batteryLevel <= 20 ? 'LOW_BATTERY' : (input.speed ?? 0) > 0.5 ? 'MOVING' : 'STOPPED');
 
-  const recorded = demoStore.recordLocation({
+  const recorded = await dataStore.recordLocation({
     petId: pet.id,
     deviceId: input.deviceId,
     messageId: input.messageId,
@@ -211,7 +211,7 @@ export async function POST(request: Request) {
     receivedAt: serverTime,
   });
 
-  const updatedDevice = demoStore.updateDevice(input.deviceId, {
+  const updatedDevice = await dataStore.updateDevice(input.deviceId, {
     batteryLevel,
     batteryVoltage: input.batteryVoltage ?? device.batteryVoltage,
     signalStrength,
@@ -224,13 +224,13 @@ export async function POST(request: Request) {
     bluetooth: finalBluetooth ?? device.bluetooth,
   });
 
-  if (updatedDevice) {
-    demoStore.updatePet(pet.id, { device: updatedDevice, latestLocation: recorded });
+  if (updatedDevice && !dataStore.isPostgres()) {
+    await dataStore.updatePet(pet.id, { device: updatedDevice, latestLocation: recorded });
   }
 
   // Record real event-driven alerts
   if (geofenceTransition === 'LEFT_ZONE') {
-    demoStore.addAlert({
+    await dataStore.addAlert({
       userId: pet.userId,
       petId: pet.id,
       petName: pet.name,
@@ -242,7 +242,7 @@ export async function POST(request: Request) {
       location: { latitude: finalLat, longitude: finalLng },
     });
   } else if (geofenceTransition === 'ENTERED_ZONE') {
-    demoStore.addAlert({
+    await dataStore.addAlert({
       userId: pet.userId,
       petId: pet.id,
       petName: pet.name,
@@ -255,7 +255,7 @@ export async function POST(request: Request) {
     });
   }
   if (batteryLevel <= 20) {
-    demoStore.addAlert({
+    await dataStore.addAlert({
       userId: pet.userId,
       petId: pet.id,
       petName: pet.name,
@@ -280,7 +280,7 @@ export async function POST(request: Request) {
         ...geofence,
         transition: geofenceTransition,
       },
-      config: getDeviceConfig(input.deviceId),
+      config: await getDeviceConfig(input.deviceId),
     },
   });
 }

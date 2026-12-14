@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
-import { demoStore } from '@/lib/demo-store';
+import { dataStore } from '@/lib/data-store';
 import { verifyJWT } from '@/lib/auth';
 import { calculateDistanceMeters, formatDistance, formatTimeAgo } from '@/lib/utils';
 import type { Alert } from '@/types';
@@ -16,8 +16,8 @@ async function getUserId() {
 
 export async function GET() {
   const userId = await getUserId();
-  const storedAlerts = demoStore.getAlerts(userId);
-  const pets = demoStore.getPets(userId);
+  const storedAlerts = await dataStore.getAlerts(userId);
+  const pets = await dataStore.getPets(userId);
 
   // Derive live factual alerts for current real device/geofence state
   const liveAlerts: Alert[] = [];
@@ -102,7 +102,7 @@ export async function GET() {
 
 export async function PATCH() {
   const userId = await getUserId();
-  const updated = demoStore.markAllAlertsAsRead(userId);
+  const updated = await dataStore.markAllAlertsAsRead(userId);
   return NextResponse.json({
     success: true,
     data: { markedRead: updated },

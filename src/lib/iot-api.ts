@@ -1,6 +1,6 @@
 import { timingSafeEqual } from 'crypto';
 import { NextResponse } from 'next/server';
-import { demoStore } from '@/lib/demo-store';
+import { dataStore } from '@/lib/data-store';
 import { calculateDistanceMeters } from '@/lib/utils';
 
 export const IOT_PROTOCOL_VERSION = '1.0';
@@ -73,9 +73,9 @@ export function verifyDeviceRequest(request: Request, deviceId: string): DeviceA
   return { ok: true };
 }
 
-export function getDeviceConfig(deviceId: string) {
-  const device = demoStore.getDeviceById(deviceId);
-  const pet = demoStore.getPetByDeviceId(deviceId);
+export async function getDeviceConfig(deviceId: string) {
+  const device = await dataStore.getDeviceById(deviceId);
+  const pet = await dataStore.getPetByDeviceId(deviceId);
 
   if (!device) return null;
 
@@ -98,8 +98,8 @@ export function getDeviceConfig(deviceId: string) {
   };
 }
 
-export function evaluateGeofence(petId: string, latitude: number, longitude: number) {
-  const activeZones = demoStore.getSafeZonesByPetId(petId).filter((zone) => zone.isActive);
+export async function evaluateGeofence(petId: string, latitude: number, longitude: number) {
+  const activeZones = (await dataStore.getSafeZonesByPetId(petId)).filter((zone) => zone.isActive);
   const matchedZones = activeZones
     .map((zone) => ({
       id: zone.id,

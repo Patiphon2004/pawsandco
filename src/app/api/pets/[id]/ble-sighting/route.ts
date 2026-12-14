@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { z } from 'zod';
-import { demoStore } from '@/lib/demo-store';
+import { dataStore } from '@/lib/data-store';
 import { verifyJWT } from '@/lib/auth';
 import { evaluateGeofence, formatZodIssues } from '@/lib/iot-api';
 import { LocationEventType } from '@/types';
@@ -61,7 +61,7 @@ export async function POST(
     );
   }
 
-  const pet = demoStore.getPetById(params.id);
+  const pet = await dataStore.getPetById(params.id);
   const userId = await getUserId();
   if (!pet || pet.userId !== userId) {
     return NextResponse.json({ success: false, error: 'Pet not found' }, { status: 404 });
@@ -70,7 +70,7 @@ export async function POST(
   const input = parsed.data;
   const serverTime = new Date().toISOString();
   const targetDeviceId = pet.deviceId || input.deviceId || 'dev_lilygo_01';
-  const existingDevice = demoStore.getDeviceById(targetDeviceId);
+  const existingDevice = await dataStore.getDeviceById(targetDeviceId);
 
   // Optionally center the primary Safe Zone on the first real AirTag location if requested
   if (input.updateSafeZoneCenter && pet.safeZones.length > 0) {
@@ -84,12 +84,12 @@ export async function POST(
           }
         : zone
     );
-    demoStore.updatePet(pet.id, { safeZones: updatedZones });
+    await dataStore.updatePet(pet.id, { safeZones: updatedZones });
   }
 
-  const geofence = evaluateGeofence(pet.id, input.latitude, input.longitude);
+  const geofence = await evaluateGeofence(pet.id, input.latitude, input.longitude);
   const previousGeofence = pet.latestLocation
-    ? evaluateGeofence(pet.id, pet.latestLocation.latitude, pet.latestLocation.longitude)
+    ? await evaluateGeofence(pet.id, pet.latestLocation.latitude, pet.latestLocation.longitude)
     : null;
   const geofenceTransition: LocationEventType | null = previousGeofence
     ? previousGeofence.insideSafeZone && !geofence.insideSafeZone
@@ -111,7 +111,7 @@ export async function POST(
     nearbyDevicesCount: existingDevice?.bluetooth?.nearbyDevicesCount ?? 1,
   };
 
-  const recorded = demoStore.recordLocation({
+  const recorded = await dataStore.recordLocation({
     petId: pet.id,
     deviceId: targetDeviceId,
     messageId: `ble-airtag-${Date.now()}`,
@@ -131,7 +131,7 @@ export async function POST(
     receivedAt: serverTime,
   });
 
-  const updatedDevice = demoStore.updateDevice(targetDeviceId, {
+  const updatedDevice = await dataStore.updateDevice(targetDeviceId, {
     batteryLevel,
     isOnline: true,
     lastSeenAt: serverTime,
@@ -141,8 +141,8 @@ export async function POST(
     bluetooth: bluetoothTelemetry,
   });
 
-  if (updatedDevice) {
-    demoStore.updatePet(pet.id, { device: updatedDevice, latestLocation: recorded });
+  if (updatedDevice && !dataStore.isPostgres()) {
+    await dataStore.updatePet(pet.id, { device: updatedDevice, latestLocation: recorded });
   }
 
   return NextResponse.json({

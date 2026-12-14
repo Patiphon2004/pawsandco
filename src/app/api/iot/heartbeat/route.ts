@@ -1,4 +1,4 @@
-import { demoStore } from '@/lib/demo-store';
+import { dataStore } from '@/lib/data-store';
 import {
   evaluateGeofence,
   formatZodIssues,
@@ -36,13 +36,13 @@ export async function POST(request: Request) {
   const auth = verifyDeviceRequest(request, input.deviceId);
   if (!auth.ok) return auth.response;
 
-  const device = demoStore.getDeviceById(input.deviceId);
+  const device = await dataStore.getDeviceById(input.deviceId);
   if (!device) {
     return iotJson({ success: false, error: 'DEVICE_NOT_FOUND' }, 404);
   }
 
   const serverTime = new Date().toISOString();
-  const pet = demoStore.getPetByDeviceId(input.deviceId);
+  const pet = await dataStore.getPetByDeviceId(input.deviceId);
   const batteryLevel = input.batteryLevel ?? device.batteryLevel;
   const signalStrength = input.signalStrength ?? device.signalStrength;
 
@@ -61,9 +61,9 @@ export async function POST(request: Request) {
     });
 
     if (resolvedIndoor) {
-      const geofence = evaluateGeofence(pet.id, resolvedIndoor.latitude, resolvedIndoor.longitude);
+      const geofence = await evaluateGeofence(pet.id, resolvedIndoor.latitude, resolvedIndoor.longitude);
       const previousGeofence = pet.latestLocation
-        ? evaluateGeofence(pet.id, pet.latestLocation.latitude, pet.latestLocation.longitude)
+        ? await evaluateGeofence(pet.id, pet.latestLocation.latitude, pet.latestLocation.longitude)
         : null;
       const geofenceTransition: LocationEventType | null = previousGeofence
         ? previousGeofence.insideSafeZone && !geofence.insideSafeZone
@@ -90,7 +90,7 @@ export async function POST(request: Request) {
           : {}),
       };
 
-      recordedIndoorLocation = demoStore.recordLocation({
+      recordedIndoorLocation = await dataStore.recordLocation({
         petId: pet.id,
         deviceId: input.deviceId,
         messageId: input.messageId,
@@ -118,7 +118,7 @@ export async function POST(request: Request) {
     }
   }
 
-  const updatedDevice = demoStore.updateDevice(input.deviceId, {
+  const updatedDevice = await dataStore.updateDevice(input.deviceId, {
     batteryLevel,
     batteryVoltage: input.batteryVoltage ?? device.batteryVoltage,
     signalStrength,
@@ -131,8 +131,8 @@ export async function POST(request: Request) {
     bluetooth: recordedIndoorLocation?.bluetooth ?? input.bluetooth ?? device.bluetooth,
   });
 
-  if (pet && updatedDevice) {
-    demoStore.updatePet(pet.id, {
+  if (pet && updatedDevice && !dataStore.isPostgres()) {
+    await dataStore.updatePet(pet.id, {
       device: updatedDevice,
       ...(recordedIndoorLocation ? { latestLocation: recordedIndoorLocation } : {}),
     });
@@ -148,7 +148,7 @@ export async function POST(request: Request) {
       geofence: geofenceResult,
       serverTime,
       protocolVersion: IOT_PROTOCOL_VERSION,
-      config: getDeviceConfig(input.deviceId),
+      config: await getDeviceConfig(input.deviceId),
     },
   });
 }

@@ -9,6 +9,8 @@
 /* --- Base Resets --- */
 @layer base {
   :root {
+    --font-jakarta: 'Plus Jakarta Sans';
+    --font-thai: 'Noto Sans Thai';
     --color-primary: 25 61 79;         /* field navy #193D4F */
     --color-secondary: 53 101 77;      /* moss #35654D */
     --color-success: 54 127 96;        /* trail green #367F60 */

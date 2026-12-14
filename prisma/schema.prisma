@@ -33,6 +33,7 @@ enum NetworkType {
   NB_IOT
   LTE_CAT_M1
   WIFI
+  BLUETOOTH
   OFFLINE
 }
 
@@ -101,6 +102,7 @@ model Pet {
   age              Float             @default(1)
   gender           Gender            @default(MALE)
   weight           Float             @default(10)
+  coatColor        String?
   healthNotes      String?           @db.Text
   primaryPhotoUrl  String
   batterySaver     Boolean           @default(false)
@@ -118,6 +120,7 @@ model Pet {
   locationHistory  LocationHistory[]
   alerts           Alert[]
   publicProfile    PublicPetProfile?
+  indoorAnchors    IndoorAnchor[]
 
   createdAt        DateTime          @default(now())
   updatedAt        DateTime          @updatedAt
@@ -145,20 +148,23 @@ model PetPhoto {
 // 4. IoT Device Model (LILYGO T-SIM7080G-S3 ESP32-S3)
 model Device {
   id                    String      @id @default(cuid())
+  boxCode               String?     @unique
   serialNumber          String      @unique
   model                 String      @default("LILYGO T-SIM7080G-S3")
   imei                  String?     @unique
   macAddress            String      @unique
-  firmwareVersion       String      @default("v1.4.2-paws")
+  firmwareVersion       String      @default("v2.1.0-paws-auto-indoor")
   batteryLevel          Int         @default(100)
   batteryVoltage        Float?      @default(4.2)
   signalStrength        Int         @default(100)
-  isOnline              Boolean     @default(true)
+  isOnline              Boolean     @default(false)
   lastSeenAt            DateTime    @default(now())
   networkType           NetworkType @default(LTE_CAT_M1)
-  gpsStatus             GpsStatus   @default(FIX_3D)
+  gpsStatus             GpsStatus   @default(SEARCHING)
   updateIntervalSeconds Int         @default(10)
   powerSaveMode         Boolean     @default(false)
+  locationSource        String?
+  bluetooth             Json?
 
   pet                   Pet?
 
@@ -191,21 +197,31 @@ model SafeZone {
 model LocationHistory {
   id             String            @id @default(cuid())
   petId          String
+  deviceId       String?
+  messageId      String?
+  sequence       Int?
   latitude       Float
   longitude      Float
   altitude       Float?
   speed          Float?
   heading        Float?
   accuracy       Float?
+  satellites     Int?
+  hdop           Float?
   batteryLevel   Int
+  batteryVoltage Float?
   signalStrength Int?
   eventType      LocationEventType @default(MOVING)
+  locationSource String?
+  bluetooth      Json?
   note           String?
   timestamp      DateTime          @default(now())
+  receivedAt     DateTime?
 
   pet            Pet               @relation(fields: [petId], references: [id], onDelete: Cascade)
 
   @@index([petId, timestamp])
+  @@index([deviceId, messageId])
   @@map("location_history")
 }
 
@@ -277,4 +293,41 @@ model PublicPetProfile {
 
   @@index([qrCodeId])
   @@map("public_pet_profiles")
+}
+
+// 10. Found Pet Report Model (Public QR Sighting Reports)
+model FoundPetReport {
+  id                  String   @id @default(cuid())
+  petId               String
+  qrCodeId            String
+  reporterName        String
+  reporterPhone       String
+  reporterEmail       String?
+  locationDescription String   @db.Text
+  message             String?  @db.Text
+  photoUrl            String?
+  status              String   @default("PENDING")
+  reportedAt          DateTime @default(now())
+
+  @@index([petId])
+  @@index([qrCodeId])
+  @@map("found_pet_reports")
+}
+
+// 11. Auto-learned Indoor Anchor Model (BLE + Wi-Fi Fingerprints)
+model IndoorAnchor {
+  id         String   @id @default(cuid())
+  petId      String
+  label      String
+  latitude   Float
+  longitude  Float
+  bleMacs    String[]
+  wifiBssids String[]
+  updatedAt  DateTime @updatedAt
+
+  pet        Pet      @relation(fields: [petId], references: [id], onDelete: Cascade)
+
+  @@unique([petId, label])
+  @@index([petId])
+  @@map("indoor_anchors")
 }

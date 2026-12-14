@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { verifyJWT } from '@/lib/auth';
-import { demoStore } from '@/lib/demo-store';
+import { dataStore } from '@/lib/data-store';
+
+export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
@@ -10,9 +12,10 @@ export async function GET() {
 
     if (!token) {
       // Default to demo user for smooth prototype demonstration
+      const users = await dataStore.getUsers();
       return NextResponse.json({
         success: true,
-        data: { user: demoStore.getUsers()[0] },
+        data: { user: users[0] },
       });
     }
 
@@ -24,7 +27,8 @@ export async function GET() {
       );
     }
 
-    const user = demoStore.getUserById(payload.userId) || demoStore.getUsers()[0];
+    const users = await dataStore.getUsers();
+    const user = (await dataStore.getUserById(payload.userId)) || users[0];
     return NextResponse.json({
       success: true,
       data: { user },

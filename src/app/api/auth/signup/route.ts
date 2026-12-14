@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { signJWT } from '@/lib/auth';
 import { User } from '@/types';
-import { demoStore } from '@/lib/demo-store';
+import { dataStore } from '@/lib/data-store';
 
 export async function POST(request: Request) {
   try {
@@ -34,7 +34,7 @@ export async function POST(request: Request) {
       updatedAt: new Date().toISOString(),
     };
 
-    demoStore.addUser(newUser);
+    await dataStore.addUser(newUser);
 
     const token = await signJWT({
       userId: newUser.id,

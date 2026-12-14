@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { demoStore } from '@/lib/demo-store';
+import { dataStore } from '@/lib/data-store';
 import { calculateDistanceMeters } from '@/lib/utils';
 import type {
   BluetoothTelemetry,
@@ -116,13 +116,13 @@ function parseStaticBleAnchors(): StaticBleAnchor[] {
  * Automatically learn strong BLE & Wi-Fi fingerprints whenever the collar gets a reliable GPS fix
  * so future indoor visits to the same building resolve automatically without user clicks.
  */
-export function learnIndoorFingerprint(params: {
+export async function learnIndoorFingerprint(params: {
   petId: string;
   latitude: number;
   longitude: number;
   bluetooth?: BluetoothTelemetry;
   wifiAccessPoints?: WifiAccessPoint[];
-}): void {
+}): Promise<void> {
   const strongBleMacs: string[] = [];
   if (params.bluetooth?.anchorMac && (params.bluetooth.rssi ?? -99) >= -78) {
     strongBleMacs.push(normalizeMac(params.bluetooth.anchorMac));
@@ -141,7 +141,7 @@ export function learnIndoorFingerprint(params: {
   if (strongBleMacs.length === 0 && strongWifiBssids.length === 0) return;
 
   // Prefer matching an existing Safe Zone name if within radius + 50m buffer
-  const zones = demoStore.getSafeZonesByPetId(params.petId).filter((z) => z.isActive);
+  const zones = (await dataStore.getSafeZonesByPetId(params.petId)).filter((z) => z.isActive);
   let label = `จุดที่เรียนรู้ (${params.latitude.toFixed(4)}, ${params.longitude.toFixed(4)})`;
   for (const zone of zones) {
     const dist = calculateDistanceMeters(params.latitude, params.longitude, zone.latitude, zone.longitude);
@@ -152,7 +152,7 @@ export function learnIndoorFingerprint(params: {
   }
 
   // Or reuse an existing learned anchor within 80m
-  const existingAnchors = demoStore.getIndoorAnchorsByPetId(params.petId);
+  const existingAnchors = await dataStore.getIndoorAnchorsByPetId(params.petId);
   for (const existing of existingAnchors) {
     const dist = calculateDistanceMeters(params.latitude, params.longitude, existing.latitude, existing.longitude);
     if (dist <= 80) {
@@ -161,7 +161,7 @@ export function learnIndoorFingerprint(params: {
     }
   }
 
-  demoStore.upsertIndoorAnchor({
+  await dataStore.upsertIndoorAnchor({
     petId: params.petId,
     label,
     latitude: params.latitude,
@@ -333,8 +333,8 @@ export async function resolveAutomaticIndoorLocation(params: {
     }
   }
 
-  // 2) Check Auto-learned BLE Anchors in DemoStore
-  const learnedAnchors = demoStore.getIndoorAnchorsByPetId(params.petId);
+  // 2) Check Auto-learned BLE Anchors in DataStore (PostgreSQL / Local)
+  const learnedAnchors = await dataStore.getIndoorAnchorsByPetId(params.petId);
   for (const ble of bleCandidates) {
     const mac = normalizeMac(ble.mac);
     const matched = learnedAnchors.find((anchor) => anchor.bleMacs.includes(mac));

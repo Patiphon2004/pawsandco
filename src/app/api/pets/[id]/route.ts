@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
-import { demoStore } from '@/lib/demo-store';
+import { dataStore } from '@/lib/data-store';
 import { cookies } from 'next/headers';
 import { verifyJWT } from '@/lib/auth';
+
+export const dynamic = 'force-dynamic';
 
 async function getUserId() {
   const token = cookies().get('paws_auth_token')?.value;
@@ -15,7 +17,7 @@ export async function GET(
   { params }: { params: { id: string } }
 ) {
   try {
-    const pet = demoStore.getPetById(params.id);
+    const pet = await dataStore.getPetById(params.id);
     if (pet && pet.userId !== await getUserId()) {
       return NextResponse.json({ success: false, error: 'Pet not found' }, { status: 404 });
     }
@@ -52,14 +54,14 @@ export async function PUT(
       );
     }
 
-    const pet = demoStore.getPetById(params.id);
+    const pet = await dataStore.getPetById(params.id);
     if (!pet || pet.userId !== await getUserId()) {
       return NextResponse.json({ success: false, error: 'Pet not found' }, { status: 404 });
     }
 
     // Prevent overwriting protected identifier fields
     const { id: _ignoreId, userId: _ignoreUserId, ...safeUpdates } = body || {};
-    const updated = demoStore.updatePet(params.id, safeUpdates);
+    const updated = await dataStore.updatePet(params.id, safeUpdates);
     if (!updated) {
       return NextResponse.json(
         { success: false, error: 'Pet not found' },
@@ -83,11 +85,11 @@ export async function DELETE(
   { params }: { params: { id: string } }
 ) {
   try {
-    const pet = demoStore.getPetById(params.id);
+    const pet = await dataStore.getPetById(params.id);
     if (!pet || pet.userId !== await getUserId()) {
       return NextResponse.json({ success: false, error: 'Pet not found' }, { status: 404 });
     }
-    const deleted = demoStore.deletePet(params.id);
+    const deleted = await dataStore.deletePet(params.id);
     if (!deleted) {
       return NextResponse.json(
         { success: false, error: 'Pet not found' },

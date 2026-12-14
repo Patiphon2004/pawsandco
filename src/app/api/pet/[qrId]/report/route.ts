@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { demoStore } from '@/lib/demo-store';
+import { dataStore } from '@/lib/data-store';
 
 export async function POST(
   request: Request,
@@ -16,10 +16,10 @@ export async function POST(
       );
     }
 
-    const pet = demoStore.getPetByQrId(params.qrId);
+    const pet = await dataStore.getPetByQrId(params.qrId);
     const petId = pet?.id || 'unknown';
 
-    const report = demoStore.createFoundReport({
+    const report = await dataStore.createFoundReport({
       petId,
       qrCodeId: params.qrId,
       reporterName,

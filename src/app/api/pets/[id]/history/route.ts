@@ -1,12 +1,14 @@
 import { NextResponse } from 'next/server';
-import { demoStore } from '@/lib/demo-store';
+import { dataStore } from '@/lib/data-store';
+
+export const dynamic = 'force-dynamic';
 
 export async function GET(
   request: Request,
   { params }: { params: { id: string } }
 ) {
   try {
-    const locations = demoStore.getLocationsByPetId(params.id);
+    const locations = await dataStore.getLocationsByPetId(params.id);
     return NextResponse.json({
       success: true,
       data: locations,
