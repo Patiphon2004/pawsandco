@@ -55,7 +55,7 @@ static const char* WIFI_PASSWORD        = "00000000";   // รหัสผ่า
 // URL ของเว็บ Paws&Co.:
 // - ตอนนี้ชี้ไปยัง Cloudflare Tunnel HTTPS ที่รันอยู่ (ใช้ได้จากทุกที่ทั้ง Wi-Fi และซิมมือถือ ไม่ติดปัญหา IP เปลี่ยน)
 // - หากปิด-เปิด cloudflared ใหม่ ให้นำ URL ใหม่มาวางแทนบรรทัดนี้ (หรือใส่ IP วง LAN เช่น "http://192.168.213.81:3001")
-static const char* API_BASE_URL         = "https://statewide-div-mistakes-implementing.trycloudflare.com";
+static const char* API_BASE_URL         = "https://pawsandco-beryl.vercel.app";
 static const char* API_LOCATION_PATH    = "/api/iot/location";
 static const char* API_HEARTBEAT_PATH   = "/api/iot/heartbeat";
 static const char* API_CONFIG_PATH      = "/api/iot/config";
