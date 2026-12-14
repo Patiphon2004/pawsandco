@@ -529,7 +529,7 @@ export default function LandingPage() {
                 <Battery className="w-5 h-5 text-neutral-800" />
               </div>
               <div className="space-y-1">
-                <div className="text-sm font-bold text-neutral-950">Li-Po 100 mAh</div>
+                <div className="text-sm font-bold text-neutral-950">Li-Po 1,000 mAh</div>
                 <div className="text-xs text-neutral-500 leading-relaxed">
                   {locale === 'th' ? 'แบตเตอรี่พร้อมวงจรจัดการพลังงาน PMU ในตัว' : 'Onboard battery & smart PMU power management'}
                 </div>
@@ -700,7 +700,7 @@ export default function LandingPage() {
           {/* Left Brand */}
           <div className="flex items-center gap-2.5">
             <PawPrint className="w-5 h-5 text-white fill-white" />
-            <span className="font-extrabold text-white text-base tracking-tight">Paw&amp;Co.</span>
+            <span className="font-extrabold text-white text-base tracking-tight">Paws&amp;Co.</span>
           </div>
 
           {/* Center Project Purpose */}

@@ -31,7 +31,8 @@ export interface BleCollarConnection {
 function decodeTextValue(value: DataView | undefined): string {
   if (!value) return '';
   const decoder = new TextDecoder('utf-8');
-  return decoder.decode(value.buffer);
+  const slice = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  return decoder.decode(slice);
 }
 
 function safeParseJson(raw: string): Record<string, any> | null {
@@ -47,9 +48,11 @@ export function isWebBluetoothSupported(): boolean {
 }
 
 /**
- * Connect directly to the LILYGO T-SIM7080G-S3 collar over Web Bluetooth (AirTag-style)
+ * Connect directly to the LILYGO T-SIM7080G-S3 collar over Web Bluetooth
  */
-export async function connectToBleCollar(): Promise<BleCollarConnection> {
+export async function connectToBleCollar(options?: {
+  onDisconnect?: () => void;
+}): Promise<BleCollarConnection> {
   if (!isWebBluetoothSupported()) {
     throw new Error('เบราว์เซอร์นี้ไม่รองรับ Web Bluetooth กรุณาเปิดผ่าน Google Chrome หรือ Microsoft Edge');
   }
@@ -67,12 +70,32 @@ export async function connectToBleCollar(): Promise<BleCollarConnection> {
     throw new Error('ไม่สามารถเชื่อมต่อ GATT กับปลอกคอได้');
   }
 
-  const server = await device.gatt.connect();
-  const service = await server.getPrimaryService(PAWS_BLE_SERVICE_UUID);
+  const onGattDisconnected = () => {
+    options?.onDisconnect?.();
+  };
 
-  const pairChar = await service.getCharacteristic(PAWS_BLE_CHAR_PAIR_UUID);
-  const locChar = await service.getCharacteristic(PAWS_BLE_CHAR_LOC_UUID);
-  const cmdChar = await service.getCharacteristic(PAWS_BLE_CHAR_CMD_UUID);
+  let server: any;
+  let pairChar: any;
+  let locChar: any;
+  let cmdChar: any;
+
+  try {
+    server = await device.gatt.connect();
+    const service = await server.getPrimaryService(PAWS_BLE_SERVICE_UUID);
+    pairChar = await service.getCharacteristic(PAWS_BLE_CHAR_PAIR_UUID);
+    locChar = await service.getCharacteristic(PAWS_BLE_CHAR_LOC_UUID);
+    cmdChar = await service.getCharacteristic(PAWS_BLE_CHAR_CMD_UUID);
+    if (typeof device.addEventListener === 'function') {
+      device.addEventListener('gattserverdisconnected', onGattDisconnected);
+    }
+  } catch (err) {
+    try {
+      if (device?.gatt?.connected) device.gatt.disconnect();
+    } catch {
+      // Ignore cleanup error
+    }
+    throw err;
+  }
 
   const readLatestInfo = async (): Promise<BleCollarInfo> => {
     const info: BleCollarInfo = {
@@ -118,7 +141,12 @@ export async function connectToBleCollar(): Promise<BleCollarConnection> {
   const sendCommand = async (cmd: 'PING' | 'SOS_ON' | 'SOS_OFF'): Promise<boolean> => {
     try {
       const encoder = new TextEncoder();
-      await cmdChar.writeValue(encoder.encode(cmd));
+      const bytes = encoder.encode(cmd);
+      if (typeof cmdChar.writeValueWithResponse === 'function') {
+        await cmdChar.writeValueWithResponse(bytes);
+      } else {
+        await cmdChar.writeValue(bytes);
+      }
       return true;
     } catch {
       return false;
@@ -127,6 +155,9 @@ export async function connectToBleCollar(): Promise<BleCollarConnection> {
 
   const disconnect = () => {
     try {
+      if (typeof device.removeEventListener === 'function') {
+        device.removeEventListener('gattserverdisconnected', onGattDisconnected);
+      }
       if (device?.gatt?.connected) {
         device.gatt.disconnect();
       }
@@ -145,7 +176,7 @@ export async function connectToBleCollar(): Promise<BleCollarConnection> {
 }
 
 /**
- * Get current real-world coordinates from the user's phone/PC browser (like Apple Find My / AirTag)
+ * Get current real-world coordinates from the user's phone/PC browser
  */
 export function getCurrentBrowserPosition(): Promise<{
   latitude: number;

@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { useToast } from '@/contexts/toast-context';
+import { isSafeImageUrl } from '@/schemas/pet.schema';
 import {
   Camera,
   Check,
@@ -187,41 +188,53 @@ export function EditPetDialog({ isOpen, onClose, pet, onSave }: EditPetDialogPro
   const [batterySaver, setBatterySaver] = useState(false);
   const [proAlerts, setProAlerts] = useState(true);
 
+  // Track initialization so live 10s polling never wipes unsaved edits or resets the active tab
+  const wasOpenRef = useRef(false);
+  const initializedPetIdRef = useRef<string | null>(null);
+
   useEffect(() => {
-    if (pet) {
-      setName(pet.name);
-      setSpecies(pet.species || 'DOG');
-      setBreed(pet.breed);
-      setGender((pet.gender as Gender) || 'MALE');
-      setAge(pet.age ?? 1);
-      setWeight(pet.weight ?? 10);
-      setCoatColor((pet as any).coatColor || '');
-      setHealthNotes(pet.healthNotes || '');
-      setClinicName(pet.vaccinations?.[0]?.clinicName || '');
-      setEmergencyPhone(pet.publicProfile?.contactPhone || '081-234-5678');
-      setContactEmail(pet.publicProfile?.contactEmail || 'owner@pawsandco.com');
-      setMicrochipNumber((pet as any).microchipNumber || pet.qrCodeId || '');
-      setRewardNote(pet.publicProfile?.rewardNote || '');
-      setCustomMessage(
-        pet.publicProfile?.customMessage ||
-          `น้องชื่อ ${pet.name} ใจดี ไม่ดุ หากพบเห็นกรุณาติดต่อเจ้าของได้ทันที ขอบคุณครับ`
-      );
-      setIsLost(Boolean(pet.isLost));
-      setBatterySaver(Boolean(pet.batterySaver));
-      setProAlerts(pet.proAlerts !== false);
-
-      // Photos array initialization
-      const existingPhotos = pet.photos?.length
-        ? pet.photos.map((p) => p.url)
-        : pet.primaryPhotoUrl
-        ? [pet.primaryPhotoUrl]
-        : [POPULAR_PET_PHOTOS[0].url];
-
-      setPhotos(existingPhotos);
-      setPhotoUrl(pet.primaryPhotoUrl || existingPhotos[0]);
-      setCustomUrlInput('');
-      setActiveTab('photos');
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      return;
     }
+    if (!pet) return;
+    if (wasOpenRef.current && initializedPetIdRef.current === pet.id) return;
+
+    wasOpenRef.current = true;
+    initializedPetIdRef.current = pet.id;
+
+    setName(pet.name);
+    setSpecies(pet.species || 'DOG');
+    setBreed(pet.breed);
+    setGender((pet.gender as Gender) || 'MALE');
+    setAge(pet.age ?? 1);
+    setWeight(pet.weight ?? 10);
+    setCoatColor((pet as any).coatColor || '');
+    setHealthNotes(pet.healthNotes || '');
+    setClinicName(pet.vaccinations?.[0]?.clinicName || '');
+    setEmergencyPhone(pet.publicProfile?.contactPhone || '');
+    setContactEmail(pet.publicProfile?.contactEmail || '');
+    setMicrochipNumber((pet as any).microchipNumber || pet.qrCodeId || '');
+    setRewardNote(pet.publicProfile?.rewardNote || '');
+    setCustomMessage(
+      pet.publicProfile?.customMessage ||
+        `น้องชื่อ ${pet.name} ใจดี ไม่ดุ หากพบเห็นกรุณาติดต่อเจ้าของได้ทันที ขอบคุณครับ`
+    );
+    setIsLost(Boolean(pet.isLost));
+    setBatterySaver(Boolean(pet.batterySaver));
+    setProAlerts(pet.proAlerts !== false);
+
+    // Do not inject a random fallback photo if the user intentionally cleared photos
+    const existingPhotos = pet.photos?.length
+      ? pet.photos.map((p) => p.url)
+      : pet.primaryPhotoUrl
+        ? [pet.primaryPhotoUrl]
+        : [];
+
+    setPhotos(existingPhotos);
+    setPhotoUrl(pet.primaryPhotoUrl || existingPhotos[0] || '');
+    setCustomUrlInput('');
+    setActiveTab('photos');
   }, [pet, isOpen]);
 
   if (!pet) return null;
@@ -231,13 +244,20 @@ export function EditPetDialog({ isOpen, onClose, pet, onSave }: EditPetDialogPro
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
+    const remainingSlots = Math.max(0, 5 - photos.length);
+    if (remainingSlots === 0) {
+      showToast({ type: 'warning', message: 'เพิ่มรูปภาพได้สูงสุด 5 รูป กรุณาลบรูปเก่าออกก่อน' });
+      e.target.value = '';
+      return;
+    }
+
     setIsProcessingImage(true);
     try {
       const newUrls: string[] = [];
-      for (let i = 0; i < files.length; i++) {
+      for (let i = 0; i < files.length && newUrls.length < remainingSlots; i++) {
         const file = files[i];
         if (!file.type.startsWith('image/')) continue;
-        const compressed = await compressImage(file, 1200, 0.85);
+        const compressed = await compressImage(file, 900, 0.78);
         newUrls.push(compressed);
       }
 
@@ -282,8 +302,16 @@ export function EditPetDialog({ isOpen, onClose, pet, onSave }: EditPetDialogPro
       showToast({ type: 'warning', message: 'กรุณากรอก URL ของรูปภาพ' });
       return;
     }
+    if (!isSafeImageUrl(trimmed)) {
+      showToast({ type: 'error', message: 'URL รูปภาพไม่ถูกต้อง (ต้องขึ้นต้นด้วย https:// หรือ http://)' });
+      return;
+    }
+    if (!photos.includes(trimmed) && photos.length >= 5) {
+      showToast({ type: 'warning', message: 'เพิ่มรูปภาพได้สูงสุด 5 รูป กรุณาลบรูปเก่าออกก่อน' });
+      return;
+    }
     if (!photos.includes(trimmed)) {
-      setPhotos((prev) => [...prev, trimmed]);
+      setPhotos((prev) => [...prev, trimmed].slice(0, 5));
     }
     setPhotoUrl(trimmed);
     setCustomUrlInput('');
@@ -292,8 +320,12 @@ export function EditPetDialog({ isOpen, onClose, pet, onSave }: EditPetDialogPro
 
   // Add preset photo
   const handleSelectPreset = (presetUrl: string) => {
+    if (!photos.includes(presetUrl) && photos.length >= 5) {
+      showToast({ type: 'warning', message: 'เพิ่มรูปภาพได้สูงสุด 5 รูป กรุณาลบรูปเก่าออกก่อน' });
+      return;
+    }
     if (!photos.includes(presetUrl)) {
-      setPhotos((prev) => [...prev, presetUrl]);
+      setPhotos((prev) => [...prev, presetUrl].slice(0, 5));
     }
     setPhotoUrl(presetUrl);
     showToast({ type: 'info', message: 'เลือกรูปภาพสำเร็จรูปและตั้งเป็นรูปหลักแล้ว' });
@@ -654,8 +686,8 @@ export function EditPetDialog({ isOpen, onClose, pet, onSave }: EditPetDialogPro
                             </div>
                           )}
 
-                          {/* Action Overlays */}
-                          <div className="absolute inset-0 bg-surface-950/60 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center gap-1.5 p-2">
+                          {/* Action Overlays — always accessible on touch devices & keyboard focus */}
+                          <div className="absolute inset-0 bg-surface-950/60 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 transition-opacity flex flex-col items-center justify-center gap-1.5 p-2">
                             {!isPrimary && (
                               <button
                                 type="button"

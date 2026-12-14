@@ -37,3 +37,5 @@ Thumbs.db
 .env*
 !.env.example
 firmware/*/build/
+firmware/*/secrets.h
+firmware/**/secrets.h

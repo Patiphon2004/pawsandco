@@ -28,22 +28,20 @@ import type { MapFocusCircle } from '@/components/map/leaflet-map-inner';
 export default function DashboardPage() {
   const { pets, isLoading, updatePet } = usePets();
   const { showToast } = useToast();
-  const [selectedPetId, setSelectedPetId] = useState('pet_piggy_01');
+  const [selectedPetId, setSelectedPetId] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      const petParam = new URLSearchParams(window.location.search).get('pet');
+      if (petParam) return petParam;
+    }
+    return '';
+  });
   const [sosPetId, setSosPetId] = useState<string | null>(null);
   const [showSafeZoneDialog, setShowSafeZoneDialog] = useState(false);
   const [focusTrigger, setFocusTrigger] = useState(0);
   const [focusCircle, setFocusCircle] = useState<MapFocusCircle | null>(null);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const petParam = new URLSearchParams(window.location.search).get('pet');
-    if (petParam) {
-      setSelectedPetId(petParam);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (pets.length > 0 && !pets.some((pet) => pet.id === selectedPetId)) {
+    if (pets.length > 0 && (!selectedPetId || !pets.some((pet) => pet.id === selectedPetId))) {
       setSelectedPetId(pets[0].id);
     }
   }, [pets, selectedPetId]);
@@ -61,7 +59,15 @@ export default function DashboardPage() {
   const handleTogglePowerSave = async () => {
     if (!activePet) return;
     const nextState = !activePet.batterySaver;
-    await updatePet(activePet.id, { batterySaver: nextState }, { silent: true });
+    const res = await updatePet(activePet.id, { batterySaver: nextState }, { silent: true });
+    if (!res.success) {
+      showToast({
+        type: 'error',
+        title: 'อัปเดตโหมดประหยัดพลังงานไม่สำเร็จ',
+        message: res.error || 'กรุณาลองใหม่อีกครั้ง',
+      });
+      return;
+    }
     showToast({
       type: 'info',
       title: nextState ? 'เปิดโหมดประหยัดพลังงานแล้ว' : 'ปิดโหมดประหยัดพลังงานแล้ว',
@@ -105,15 +111,21 @@ export default function DashboardPage() {
   const handleToggleSos = async () => {
     if (!activePet) return;
     if (activePet.isLost) {
-      // Turn off emergency mode
-      await updatePet(activePet.id, { isLost: false }, { silent: true });
+      const res = await updatePet(activePet.id, { isLost: false }, { silent: true });
+      if (!res.success) {
+        showToast({
+          type: 'error',
+          title: 'ยกเลิกโหมดฉุกเฉินไม่สำเร็จ',
+          message: res.error || 'กรุณาลองใหม่อีกครั้ง',
+        });
+        return;
+      }
       showToast({
         type: 'success',
         title: 'ยกเลิกโหมดฉุกเฉินแล้ว',
         message: `${activePet.name} กลับสู่สถานะปกติเรียบร้อยแล้ว`,
       });
     } else {
-      // Open confirm dialog
       setSosPetId(activePet.id);
     }
   };
@@ -121,8 +133,16 @@ export default function DashboardPage() {
   const handleConfirmSos = async () => {
     if (!sosPetId) return;
     const targetPet = pets.find((pet) => pet.id === sosPetId);
-    await updatePet(sosPetId, { isLost: true }, { silent: true });
+    const res = await updatePet(sosPetId, { isLost: true }, { silent: true });
     setSosPetId(null);
+    if (!res.success) {
+      showToast({
+        type: 'error',
+        title: 'เปิดโหมดตามหาไม่สำเร็จ',
+        message: res.error || 'กรุณาลองใหม่อีกครั้ง',
+      });
+      return;
+    }
     showToast({
       type: 'error',
       title: 'เปิดโหมดตามหาน้องแล้ว',
@@ -144,18 +164,22 @@ export default function DashboardPage() {
         isInside: null as boolean | null,
       };
     }
-    const ranked = activeSafeZones
-      .map((zone) => ({
-        zone,
-        distanceMeters: calculateDistanceMeters(loc.latitude, loc.longitude, zone.latitude, zone.longitude),
-      }))
+    const evaluated = activeSafeZones.map((zone) => {
+      const distanceMeters = calculateDistanceMeters(
+        loc.latitude,
+        loc.longitude,
+        zone.latitude,
+        zone.longitude
+      );
+      return { zone, distanceMeters, isInside: distanceMeters <= zone.radius };
+    });
+    const insideMatches = evaluated
+      .filter((item) => item.isInside)
       .sort((a, b) => a.distanceMeters - b.distanceMeters);
-    const nearest = ranked[0];
-    return {
-      zone: nearest.zone,
-      distanceMeters: nearest.distanceMeters,
-      isInside: nearest.distanceMeters <= nearest.zone.radius,
-    };
+    if (insideMatches.length > 0) {
+      return insideMatches[0];
+    }
+    return evaluated.sort((a, b) => a.distanceMeters - b.distanceMeters)[0];
   }, [activePet?.safeZones, activePet?.latestLocation]);
 
   const primarySafeZone = safeZoneStatus?.zone;
@@ -567,7 +591,7 @@ export default function DashboardPage() {
             trigger: Date.now(),
           });
         }}
-        onSave={updatePet}
+        onSave={(id, updates) => updatePet(id, updates, { silent: true })}
       />
 
       {/* SOS Confirmation Dialog */}

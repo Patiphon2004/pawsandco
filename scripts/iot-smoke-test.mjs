@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 
 const baseUrl = (process.env.IOT_BASE_URL || 'http://localhost:3000').replace(/\/$/, '');
 const deviceId = process.env.IOT_DEVICE_ID || 'dev_lilygo_01';
-const deviceKey = process.env.IOT_DEVICE_KEY || 'paws-lilygo-8842a-secret-2026';
+const deviceKey = process.env.IOT_DEVICE_KEY;
+
+if (!deviceKey) {
+  console.error('ERROR: Set IOT_DEVICE_KEY in environment before running smoke test.');
+  process.exit(1);
+}
 
 const headers = {
   'Content-Type': 'application/json',

@@ -5,21 +5,46 @@ import { LocationHistory, RouteStatistics } from '@/types';
 import { api } from '@/lib/api-client';
 import { calculateDistanceMeters } from '@/lib/utils';
 
-// Client-side cache per query key for instant switching between pets & history filters
+const MAX_LOCATIONS_CACHE_ENTRIES = 20;
 const locationsCache = new Map<string, LocationHistory[]>();
+
+export function clearLocationsCache() {
+  locationsCache.clear();
+}
+
+function setBoundedCache(key: string, value: LocationHistory[]) {
+  if (locationsCache.has(key)) {
+    locationsCache.delete(key);
+  } else if (locationsCache.size >= MAX_LOCATIONS_CACHE_ENTRIES) {
+    const oldest = locationsCache.keys().next().value;
+    if (oldest) locationsCache.delete(oldest);
+  }
+  locationsCache.set(key, value);
+}
+
+function getLocationsSignature(list: LocationHistory[]): string {
+  if (list.length === 0) return '0';
+  const first = list[0];
+  const last = list[list.length - 1];
+  return `${list.length}|${first.id}:${first.timestamp}|${last.id}:${last.timestamp}:${last.latitude}:${last.longitude}`;
+}
 
 export function useLocations(petId: string, from?: string, to?: string) {
   const cacheKey = `${petId}|${from || ''}|${to || ''}`;
   const cached = locationsCache.get(cacheKey);
 
   const [locations, setLocations] = useState<LocationHistory[]>(() => cached ?? []);
-  const [isLoading, setIsLoading] = useState<boolean>(() => !cached);
+  const [isLoading, setIsLoading] = useState<boolean>(() => Boolean(petId) && !cached);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   const fetchLocations = useCallback(
     async (options?: { silent?: boolean }) => {
-      if (!petId) return;
+      if (!petId) {
+        setLocations([]);
+        setIsLoading(false);
+        return;
+      }
 
       abortRef.current?.abort();
       const controller = new AbortController();
@@ -33,18 +58,11 @@ export function useLocations(petId: string, from?: string, to?: string) {
         const res = await api.getPetHistory(petId, from, to, controller.signal);
         if (controller.signal.aborted) return;
 
-        if (res.success && res.data) {
-          const incomingLocations = res.data;
-          locationsCache.set(cacheKey, incomingLocations);
-          setLocations((prev) => {
-            if (
-              prev.length === incomingLocations.length &&
-              prev[prev.length - 1]?.id === incomingLocations[incomingLocations.length - 1]?.id
-            ) {
-              return prev;
-            }
-            return incomingLocations;
-          });
+        if (res.success && Array.isArray(res.data)) {
+          const incomingLocations = res.data as LocationHistory[];
+          setBoundedCache(cacheKey, incomingLocations);
+          const nextSig = getLocationsSignature(incomingLocations);
+          setLocations((prev) => (getLocationsSignature(prev) === nextSig ? prev : incomingLocations));
         } else if (res.error !== 'Request aborted') {
           setError(res.error || 'Failed to load telemetry');
         }
@@ -66,6 +84,13 @@ export function useLocations(petId: string, from?: string, to?: string) {
     if (existing) {
       setLocations(existing);
       setIsLoading(false);
+    } else if (!petId) {
+      setLocations([]);
+      setIsLoading(false);
+      return;
+    } else {
+      setLocations([]);
+      setIsLoading(true);
     }
 
     void fetchLocations({ silent: Boolean(existing) });
@@ -88,15 +113,14 @@ export function useLocations(petId: string, from?: string, to?: string) {
       window.clearInterval(pollingId);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [fetchLocations, cacheKey]);
+  }, [fetchLocations, cacheKey, petId]);
 
-  // Compute Route Statistics
   const statistics = useMemo<RouteStatistics>(() => {
     if (locations.length < 2) {
       return {
         petId,
-        startDate: locations[0]?.timestamp || new Date().toISOString(),
-        endDate: locations[0]?.timestamp || new Date().toISOString(),
+        startDate: locations[0]?.timestamp || '',
+        endDate: locations[0]?.timestamp || '',
         totalDistanceKm: 0,
         durationMinutes: 0,
         averageSpeedKmh: 0,

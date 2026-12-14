@@ -1,10 +1,11 @@
 import { dataStore } from '@/lib/data-store';
 import {
-  evaluateGeofence,
+  evaluateGeofenceSync,
   formatZodIssues,
   getDeviceConfig,
   IOT_PROTOCOL_VERSION,
   iotJson,
+  normalizeTelemetryTimestamp,
   verifyDeviceRequest,
 } from '@/lib/iot-api';
 import { resolveAutomaticIndoorLocation } from '@/lib/indoor-positioning';
@@ -13,7 +14,7 @@ import { LocationEventType } from '@/types';
 
 export const dynamic = 'force-dynamic';
 
-/** Keep the device online when GNSS has no fix and no coordinates can be sent. */
+/** Keep the device online when GNSS has no fix and resolve automatic indoor positioning. */
 export async function POST(request: Request) {
   let body: unknown;
 
@@ -25,32 +26,57 @@ export async function POST(request: Request) {
 
   const parsed = iotHeartbeatSchema.safeParse(body);
   if (!parsed.success) {
-    return iotJson({
-      success: false,
-      error: 'VALIDATION_ERROR',
-      issues: formatZodIssues(parsed.error.issues),
-    }, 422);
+    return iotJson(
+      {
+        success: false,
+        error: 'VALIDATION_ERROR',
+        issues: formatZodIssues(parsed.error.issues),
+      },
+      422
+    );
   }
 
   const input = parsed.data;
   const auth = verifyDeviceRequest(request, input.deviceId);
   if (!auth.ok) return auth.response;
 
-  const device = await dataStore.getDeviceById(input.deviceId);
+  const [device, pet] = await Promise.all([
+    dataStore.getDeviceById(input.deviceId),
+    dataStore.getPetForTelemetry(input.deviceId),
+  ]);
+
   if (!device) {
     return iotJson({ success: false, error: 'DEVICE_NOT_FOUND' }, 404);
   }
 
+  // Idempotency guard for heartbeat indoor location records
+  if (input.messageId) {
+    const existing = await dataStore.getLocationByMessageId(input.deviceId, input.messageId);
+    if (existing) {
+      return iotJson({
+        success: true,
+        data: {
+          acknowledged: true,
+          duplicate: true,
+          indoorPositionResolved: true,
+          telemetryId: existing.id,
+          serverTime: new Date().toISOString(),
+          protocolVersion: IOT_PROTOCOL_VERSION,
+          config: await getDeviceConfig(input.deviceId, { device, pet }),
+        },
+      });
+    }
+  }
+
   const serverTime = new Date().toISOString();
-  const pet = await dataStore.getPetByDeviceId(input.deviceId);
+  const effectiveTimestamp = normalizeTelemetryTimestamp(input.sentAt, serverTime);
   const batteryLevel = input.batteryLevel ?? device.batteryLevel;
   const signalStrength = input.signalStrength ?? device.signalStrength;
 
-  // Automatic zero-click indoor positioning using scanned BLE devices & Wi-Fi APs
-  // whenever the collar is indoors without a satellite GPS fix.
   let resolvedIndoor: Awaited<ReturnType<typeof resolveAutomaticIndoorLocation>> = null;
   let recordedIndoorLocation = null;
   let geofenceResult = null;
+  let geofenceTransition: LocationEventType | null = null;
 
   if (pet) {
     resolvedIndoor = await resolveAutomaticIndoorLocation({
@@ -61,11 +87,15 @@ export async function POST(request: Request) {
     });
 
     if (resolvedIndoor) {
-      const geofence = await evaluateGeofence(pet.id, resolvedIndoor.latitude, resolvedIndoor.longitude);
+      const geofence = evaluateGeofenceSync(
+        pet.safeZones,
+        resolvedIndoor.latitude,
+        resolvedIndoor.longitude
+      );
       const previousGeofence = pet.latestLocation
-        ? await evaluateGeofence(pet.id, pet.latestLocation.latitude, pet.latestLocation.longitude)
+        ? evaluateGeofenceSync(pet.safeZones, pet.latestLocation.latitude, pet.latestLocation.longitude)
         : null;
-      const geofenceTransition: LocationEventType | null = previousGeofence
+      geofenceTransition = previousGeofence
         ? previousGeofence.insideSafeZone && !geofence.insideSafeZone
           ? 'LEFT_ZONE'
           : !previousGeofence.insideSafeZone && geofence.insideSafeZone
@@ -107,7 +137,7 @@ export async function POST(request: Request) {
         locationSource: resolvedIndoor.locationSource,
         bluetooth: mergedBluetooth,
         note: resolvedIndoor.label,
-        timestamp: input.sentAt || serverTime,
+        timestamp: effectiveTimestamp,
         receivedAt: serverTime,
       });
 
@@ -138,18 +168,63 @@ export async function POST(request: Request) {
     });
   }
 
+  // Persist geofence & low-battery alerts on indoor heartbeats too
+  if (pet && pet.proAlerts) {
+    if (resolvedIndoor && geofenceTransition === 'LEFT_ZONE') {
+      await dataStore.addAlert({
+        userId: pet.userId,
+        petId: pet.id,
+        petName: pet.name,
+        petAvatarUrl: pet.primaryPhotoUrl,
+        type: 'ZONE_EXIT',
+        title: `${pet.name} ออกนอกพื้นที่ปลอดภัยแล้ว!`,
+        message: `ตรวจพบตำแหน่งในอาคาร (${resolvedIndoor.label}) นอกเขตปลอดภัยที่ตั้งไว้`,
+        severity: 'CRITICAL',
+        location: { latitude: resolvedIndoor.latitude, longitude: resolvedIndoor.longitude },
+      });
+    } else if (resolvedIndoor && geofenceTransition === 'ENTERED_ZONE') {
+      await dataStore.addAlert({
+        userId: pet.userId,
+        petId: pet.id,
+        petName: pet.name,
+        petAvatarUrl: pet.primaryPhotoUrl,
+        type: 'ZONE_ENTER',
+        title: `${pet.name} กลับเข้าพื้นที่ปลอดภัยแล้ว`,
+        message: `อยู่ในเขต "${geofenceResult?.matchedZones[0]?.name || 'Safe Zone'}" เรียบร้อยแล้ว`,
+        severity: 'INFO',
+        location: { latitude: resolvedIndoor.latitude, longitude: resolvedIndoor.longitude },
+      });
+    }
+
+    if (batteryLevel <= 20) {
+      await dataStore.addAlert(
+        {
+          userId: pet.userId,
+          petId: pet.id,
+          petName: pet.name,
+          petAvatarUrl: pet.primaryPhotoUrl,
+          type: 'LOW_BATTERY',
+          title: `แบตเตอรี่ปลอกคอ ${pet.name} ต่ำ (${batteryLevel}%)`,
+          message: 'กรุณานำอุปกรณ์ปลอกคอไปชาร์จแบตเตอรี่',
+          severity: 'WARNING',
+        },
+        30 * 60 * 1000
+      );
+    }
+  }
+
   return iotJson({
     success: true,
     data: {
       acknowledged: true,
+      duplicate: false,
       indoorPositionResolved: Boolean(resolvedIndoor),
       indoorMethod: resolvedIndoor?.method ?? null,
       telemetryId: recordedIndoorLocation?.id ?? null,
       geofence: geofenceResult,
       serverTime,
       protocolVersion: IOT_PROTOCOL_VERSION,
-      config: await getDeviceConfig(input.deviceId),
+      config: await getDeviceConfig(input.deviceId, { device: updatedDevice || device, pet }),
     },
   });
 }
-

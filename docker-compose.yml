@@ -1,21 +1,19 @@
-version: '3.8'
-
 services:
-  # PostgreSQL Database (optional — only needed when DEMO_MODE=false)
+  # Local PostgreSQL Database (optional — when not using Supabase/cloud Postgres)
   db:
     image: postgres:16-alpine
     container_name: pawsandco-db
     restart: unless-stopped
     environment:
-      POSTGRES_DB: pawsandco
-      POSTGRES_USER: pawsandco
-      POSTGRES_PASSWORD: pawsandco
+      POSTGRES_DB: ${POSTGRES_DB:-pawsandco}
+      POSTGRES_USER: ${POSTGRES_USER:-pawsandco}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     ports:
-      - '5432:5432'
+      - '127.0.0.1:5432:5432'
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U pawsandco']
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-pawsandco}']
       interval: 10s
       timeout: 5s
       retries: 5
@@ -30,23 +28,22 @@ services:
     ports:
       - '3000:3000'
     env_file:
-      - .env
+      - path: .env
+        required: false
     environment:
-      - NEXT_PUBLIC_APP_NAME=Paws&Co.
-      - NEXT_PUBLIC_APP_URL=http://localhost:3000
-      - NEXT_PUBLIC_DEMO_MODE=true
-      - NEXT_PUBLIC_DEFAULT_LANGUAGE=th
-      - JWT_SECRET=pawsandco-docker-secret-key-2026
-      - DATABASE_URL=postgresql://pawsandco:pawsandco@db:5432/pawsandco?schema=public
+      - STORAGE_BACKEND=${STORAGE_BACKEND:-postgres}
+      - JWT_SECRET=${JWT_SECRET:?Set JWT_SECRET in .env}
+      - DATABASE_URL=${DATABASE_URL:-postgresql://pawsandco:${POSTGRES_PASSWORD}@db:5432/pawsandco?schema=public}
     volumes:
       - ./.runtime:/app/.runtime
     depends_on:
       db:
         condition: service_healthy
 
-  # Cloudflare Quick Tunnel (gives LILYGO board a public HTTPS URL regardless of PC IP changes)
+  # Optional Cloudflare Quick Tunnel — start explicitly with: docker compose --profile tunnel up -d
   tunnel:
-    image: cloudflare/cloudflared:latest
+    profiles: ['tunnel']
+    image: cloudflare/cloudflared:2025.2.1
     container_name: pawsandco-tunnel
     restart: unless-stopped
     command: tunnel --no-autoupdate --url http://app:3000

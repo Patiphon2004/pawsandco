@@ -6,6 +6,7 @@ import {
   iotJson,
   verifyDeviceRequest,
 } from '@/lib/iot-api';
+import { requireAuth } from '@/lib/server-auth';
 import { iotConfigUpdateSchema } from '@/schemas/iot.schema';
 
 export const dynamic = 'force-dynamic';
@@ -36,9 +37,15 @@ export async function GET(request: Request) {
   });
 }
 
+/**
+ * Updating device tracking interval / power-save mode requires an authenticated owner or ADMIN
+ * so a compromised collar cannot silence its own reporting interval.
+ */
 export async function PUT(request: Request) {
-  let body: unknown;
+  const auth = await requireAuth();
+  if (!auth.ok) return auth.response;
 
+  let body: unknown;
   try {
     body = await request.json();
   } catch {
@@ -47,37 +54,48 @@ export async function PUT(request: Request) {
 
   const parsed = iotConfigUpdateSchema.safeParse(body);
   if (!parsed.success) {
-    return iotJson({
-      success: false,
-      error: 'VALIDATION_ERROR',
-      issues: formatZodIssues(parsed.error.issues),
-    }, 422);
+    return iotJson(
+      {
+        success: false,
+        error: 'VALIDATION_ERROR',
+        issues: formatZodIssues(parsed.error.issues),
+      },
+      422
+    );
   }
 
-  const auth = verifyDeviceRequest(request, parsed.data.deviceId);
-  if (!auth.ok) return auth.response;
+  const [device, pet] = await Promise.all([
+    dataStore.getDeviceById(parsed.data.deviceId),
+    dataStore.getPetForTelemetry(parsed.data.deviceId),
+  ]);
 
-  const device = await dataStore.getDeviceById(parsed.data.deviceId);
   if (!device) {
     return iotJson({ success: false, error: 'DEVICE_NOT_FOUND' }, 404);
   }
 
-  const pet = await dataStore.getPetByDeviceId(parsed.data.deviceId);
+  const isAdmin = auth.session.role === 'ADMIN';
+  const isOwner = Boolean(pet && pet.userId === auth.session.userId);
+  if (!isAdmin && !isOwner) {
+    return iotJson({ success: false, error: 'FORBIDDEN' }, 403);
+  }
+
   if (pet && parsed.data.powerSaveMode !== undefined) {
     await dataStore.updatePet(pet.id, { batterySaver: parsed.data.powerSaveMode });
   }
 
-  const currentDevice = (await dataStore.getDeviceById(parsed.data.deviceId)) || device;
-  await dataStore.updateDevice(parsed.data.deviceId, {
-    updateIntervalSeconds: parsed.data.updateIntervalSeconds ?? currentDevice.updateIntervalSeconds,
-    powerSaveMode: parsed.data.powerSaveMode ?? currentDevice.powerSaveMode,
+  const updatedDevice = await dataStore.updateDevice(parsed.data.deviceId, {
+    updateIntervalSeconds: parsed.data.updateIntervalSeconds ?? device.updateIntervalSeconds,
+    powerSaveMode: parsed.data.powerSaveMode ?? device.powerSaveMode,
   });
 
   return iotJson({
     success: true,
     data: {
       serverTime: new Date().toISOString(),
-      config: await getDeviceConfig(parsed.data.deviceId),
+      config: await getDeviceConfig(parsed.data.deviceId, {
+        device: updatedDevice || device,
+        pet,
+      }),
     },
   });
 }

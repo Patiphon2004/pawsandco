@@ -1,7 +1,9 @@
-import { NextResponse } from 'next/server';
+import { clearAuthCookie, privateJson } from '@/lib/server-auth';
+
+export const dynamic = 'force-dynamic';
 
 export async function POST() {
-  const response = NextResponse.json({ success: true, message: 'Logged out' });
-  response.cookies.delete('paws_auth_token');
+  const response = privateJson({ success: true, message: 'Logged out' });
+  clearAuthCookie(response);
   return response;
 }

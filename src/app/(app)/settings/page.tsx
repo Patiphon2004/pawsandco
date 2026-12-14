@@ -83,9 +83,15 @@ export default function SettingsPage() {
       return;
     }
     const reader = new FileReader();
+    reader.onerror = () => {
+      showToast({ type: 'error', message: 'ไม่สามารถอ่านไฟล์รูปภาพได้' });
+    };
     reader.onload = () => {
       const img = new Image();
-      img.onload = () => {
+      img.onerror = () => {
+        showToast({ type: 'error', message: 'ไฟล์รูปภาพไม่ถูกต้องหรือเสียหาย' });
+      };
+      img.onload = async () => {
         const size = 256;
         const canvas = document.createElement('canvas');
         canvas.width = size;
@@ -97,9 +103,13 @@ export default function SettingsPage() {
           const sy = (img.height - minSide) / 2;
           ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
           const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
-          setAvatarUrl(dataUrl);
-          void updateProfile({ avatarUrl: dataUrl });
-          showToast({ type: 'success', title: 'เปลี่ยนรูปโปรไฟล์แล้ว', message: 'อัปเดตรูปโปรไฟล์ของคุณเรียบร้อยแล้ว' });
+          const res = await updateProfile({ avatarUrl: dataUrl });
+          if (res.success) {
+            setAvatarUrl(dataUrl);
+            showToast({ type: 'success', title: 'เปลี่ยนรูปโปรไฟล์แล้ว', message: 'อัปเดตรูปโปรไฟล์ของคุณเรียบร้อยแล้ว' });
+          } else {
+            showToast({ type: 'error', title: 'อัปเดตรูปโปรไฟล์ไม่สำเร็จ', message: res.error || 'กรุณาลองใหม่อีกครั้ง' });
+          }
         }
       };
       img.src = reader.result as string;

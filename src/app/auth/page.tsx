@@ -117,17 +117,26 @@ export default function AuthPage() {
     },
   });
 
+  const getPostAuthDestination = () => {
+    if (typeof window === 'undefined') return '/dashboard';
+    const next = new URLSearchParams(window.location.search).get('next');
+    if (next && next.startsWith('/') && !next.startsWith('//') && !next.startsWith('/auth')) {
+      return next;
+    }
+    return '/dashboard';
+  };
+
   const handleLoginSubmit = async (data: LoginInput) => {
     setIsSubmitting(true);
     try {
-      const res = await login(data.identifier, data.password);
+      const res = await login(data.identifier, data.password, Boolean(data.rememberMe));
       if (res.success) {
         showToast({
           type: 'success',
           title: locale === 'th' ? 'เข้าสู่ระบบสำเร็จ' : 'Login Successful',
-          message: locale === 'th' ? 'ยินดีต้อนรับกลับสู่ Paw&Co.' : 'Welcome back to Paw&Co.',
+          message: locale === 'th' ? 'ยินดีต้อนรับกลับสู่ Paws&Co.' : 'Welcome back to Paws&Co.',
         });
-        router.push('/dashboard');
+        router.push(getPostAuthDestination());
       } else {
         showToast({
           type: 'error',
@@ -155,7 +164,7 @@ export default function AuthPage() {
           title: locale === 'th' ? 'ลงทะเบียนสำเร็จ' : 'Registration Successful',
           message: locale === 'th' ? 'สร้างบัญชีผู้ใช้เรียบร้อยแล้ว' : 'Account created successfully',
         });
-        router.push('/dashboard');
+        router.push(getPostAuthDestination());
       } else {
         showToast({
           type: 'error',
@@ -168,34 +177,55 @@ export default function AuthPage() {
     }
   };
 
-  // Google Sign-In Handler
+  // Demo Google Sign-In Handler (clearly routes through real demo login session)
   const handleGoogleSignIn = async () => {
     setIsSubmitting(true);
     try {
-      await loginAsDemoAccount('user');
-      showToast({
-        type: 'success',
-        title: locale === 'th' ? 'เข้าสู่ระบบด้วย Google สำเร็จ' : 'Google Sign-In Successful',
-        message: locale === 'th' ? 'เชื่อมต่อบัญชี Google เข้าสู่ระบบเรียบร้อยแล้ว' : 'Connected via Google account',
-      });
-      router.push('/dashboard');
+      const res = await loginAsDemoAccount('user');
+      if (res.success) {
+        showToast({
+          type: 'success',
+          title: locale === 'th' ? 'เข้าสู่ระบบโหมดทดลองสำเร็จ' : 'Demo Sign-In Successful',
+          message: locale === 'th' ? 'เข้าสู่ระบบด้วยบัญชีทดลองเรียบร้อยแล้ว' : 'Signed in with demo account',
+        });
+        router.push(getPostAuthDestination());
+      } else {
+        showToast({
+          type: 'error',
+          title: locale === 'th' ? 'เข้าสู่ระบบไม่สำเร็จ' : 'Login Failed',
+          message: res.error || 'Demo login unavailable',
+        });
+      }
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  // Quick login for prototype testing
+  // Quick login for prototype testing (issues real HTTP-only JWT cookie via /api/auth/login)
   const handleQuickLogin = async (type: 'user' | 'admin') => {
-    await loginAsDemoAccount(type);
-    showToast({
-      type: 'success',
-      title: locale === 'th' ? 'เข้าสู่ระบบสำเร็จ' : 'Login Successful',
-      message:
-        locale === 'th'
-          ? `เข้าสู่ระบบในฐานะ ${type === 'admin' ? 'ผู้ดูแลระบบ (Admin)' : 'เจ้าของสัตว์เลี้ยง (สมชาย ใจดี)'}`
-          : `Signed in as ${type === 'admin' ? 'Administrator' : 'Pet Owner'}`,
-    });
-    router.push('/dashboard');
+    setIsSubmitting(true);
+    try {
+      const res = await loginAsDemoAccount(type);
+      if (res.success) {
+        showToast({
+          type: 'success',
+          title: locale === 'th' ? 'เข้าสู่ระบบสำเร็จ' : 'Login Successful',
+          message:
+            locale === 'th'
+              ? `เข้าสู่ระบบในฐานะ ${type === 'admin' ? 'ผู้ดูแลระบบ (Admin)' : 'เจ้าของสัตว์เลี้ยง (สมชาย ใจดี)'}`
+              : `Signed in as ${type === 'admin' ? 'Administrator' : 'Pet Owner'}`,
+        });
+        router.push(type === 'admin' ? '/admin' : getPostAuthDestination());
+      } else {
+        showToast({
+          type: 'error',
+          title: locale === 'th' ? 'เข้าสู่ระบบไม่สำเร็จ' : 'Login Failed',
+          message: res.error || 'ไม่สามารถเข้าสู่ระบบทดลองได้',
+        });
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (

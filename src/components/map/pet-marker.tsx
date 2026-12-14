@@ -6,6 +6,7 @@ import L from 'leaflet';
 import { Pet } from '@/types';
 import { Battery, Wifi, Navigation } from 'lucide-react';
 import Link from 'next/link';
+import { isSafeImageUrl } from '@/schemas/pet.schema';
 
 export interface PetMarkerProps {
   pet: Pet;
@@ -13,19 +14,32 @@ export interface PetMarkerProps {
   onSelectPet?: (petId: string) => void;
 }
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export const PetMarker = React.memo(function PetMarker({ pet, onClick, onSelectPet }: PetMarkerProps) {
   const loc = pet.latestLocation;
   const isOnline = Boolean(pet.device?.isOnline);
   const isLost = pet.isLost;
 
-  // Status Ring Color
   const ringColor = isLost
-    ? '#EF4444' // Red SOS
+    ? '#EF4444'
     : isOnline
-    ? '#10B981' // Green Online
-    : '#94A3B8'; // Gray Offline
+      ? '#10B981'
+      : '#94A3B8';
 
-  // Memoize custom HTML DivIcon — only animate radar ping during active SOS to save GPU/battery
+  const safePhotoUrl = pet.primaryPhotoUrl && isSafeImageUrl(pet.primaryPhotoUrl)
+    ? escapeHtml(pet.primaryPhotoUrl)
+    : '';
+  const safeName = escapeHtml(pet.name || 'Pet');
+  const safeInitial = escapeHtml((pet.name || 'P').charAt(0).toUpperCase());
+
   const customIcon = useMemo(
     () =>
       L.divIcon({
@@ -51,15 +65,15 @@ export const PetMarker = React.memo(function PetMarker({ pet, onClick, onSelectP
               box-shadow: 0 3px 6px rgba(0, 0, 0, 0.16);
             ">
               ${
-                pet.primaryPhotoUrl
+                safePhotoUrl
                   ? `<img 
-                src="${pet.primaryPhotoUrl}" 
-                alt="${pet.name}" 
+                src="${safePhotoUrl}" 
+                alt="${safeName}" 
                 loading="lazy"
                 decoding="async"
                 style="width: 100%; height: 100%; object-fit: cover;" 
               />`
-                  : `<div style="width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 16px; color: #193D4F; background: #EEF4F6;">${pet.name.charAt(0).toUpperCase()}</div>`
+                  : `<div style="width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 16px; color: #193D4F; background: #EEF4F6;">${safeInitial}</div>`
               }
             </div>
             <div style="
@@ -83,7 +97,7 @@ export const PetMarker = React.memo(function PetMarker({ pet, onClick, onSelectP
         iconAnchor: [24, 24],
         popupAnchor: [0, -26],
       }),
-    [pet.primaryPhotoUrl, pet.name, isLost, isOnline, ringColor]
+    [safePhotoUrl, safeName, safeInitial, isLost, isOnline, ringColor]
   );
 
   const eventHandlers = useMemo(
@@ -107,7 +121,7 @@ export const PetMarker = React.memo(function PetMarker({ pet, onClick, onSelectP
       <Popup className="pet-map-popup">
         <div className="p-3 max-w-[240px] text-left">
           <div className="flex items-center gap-2.5 mb-2">
-            {pet.primaryPhotoUrl ? (
+            {safePhotoUrl ? (
               <img
                 src={pet.primaryPhotoUrl}
                 alt={pet.name}

@@ -1,4 +1,5 @@
 import 'server-only';
+import { randomBytes } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { getPrismaClient } from '@/lib/prisma';
 import { DEMO_USERS } from '@/data/demo-users';
@@ -31,7 +32,45 @@ import type {
   Vaccination,
 } from '@/types';
 
+export interface TelemetryPet {
+  id: string;
+  userId: string;
+  name: string;
+  primaryPhotoUrl: string;
+  isLost: boolean;
+  proAlerts: boolean;
+  batterySaver: boolean;
+  deviceId?: string;
+  safeZones: SafeZone[];
+  latestLocation?: LocationHistory;
+}
+
+export interface UserAuthRecord {
+  user: User;
+  passwordHash: string | null;
+}
+
 let seedPromise: Promise<void> | null = null;
+
+function generateId(prefix: string): string {
+  return `${prefix}_${Date.now().toString(36)}_${randomBytes(4).toString('hex')}`;
+}
+
+function generateQrCodeId(petName: string): string {
+  const asciiPrefix = petName
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 4) || 'PET';
+  const suffix = randomBytes(3).toString('hex').toUpperCase();
+  return `QR-${asciiPrefix}-${suffix}`;
+}
+
+function safeParseDate(input: string | Date | null | undefined, fallback?: Date): Date | null {
+  if (!input) return fallback ?? null;
+  const d = input instanceof Date ? input : new Date(input);
+  if (!Number.isFinite(d.getTime())) return fallback ?? null;
+  return d;
+}
 
 function computeDeviceOnline(lastSeenAt: Date | string | null | undefined, updateIntervalSeconds?: number): boolean {
   if (!lastSeenAt) return false;
@@ -352,11 +391,24 @@ function mapPet(row: PetWithRelations): Pet {
   };
 }
 
+function isUniqueConstraintError(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'code' in err &&
+    (err as { code?: string }).code === 'P2002'
+  );
+}
+
 /**
- * Idempotently ensure the starter user, LILYGO device, and default pet exist in PostgreSQL.
- * Runs at most once per serverless cold start.
+ * Idempotently ensure starter demo data exists when demo mode is enabled.
+ * Safe against concurrent serverless cold-start races (catches P2002 cleanly).
  */
 export async function ensureDatabaseSeeded(): Promise<void> {
+  const allowSeed =
+    process.env.NEXT_PUBLIC_DEMO_MODE === 'true' || process.env.ALLOW_AUTO_SEED === 'true';
+  if (!allowSeed) return;
+
   if (!seedPromise) {
     seedPromise = (async () => {
       const prisma = getPrismaClient();
@@ -364,126 +416,147 @@ export async function ensureDatabaseSeeded(): Promise<void> {
       if (existingUsers > 0) return;
 
       for (const user of DEMO_USERS) {
-        await prisma.user.upsert({
-          where: { id: user.id },
-          update: {},
-          create: {
-            id: user.id,
-            email: user.email,
-            displayName: user.displayName,
-            role: user.role,
-            avatarUrl: user.avatarUrl ?? null,
-            phoneNumber: user.phoneNumber ?? null,
-            preferredLanguage: user.preferredLanguage,
-            emailNotifications: user.emailNotifications,
-            smsNotifications: user.smsNotifications,
-          },
-        });
+        await prisma.user
+          .upsert({
+            where: { id: user.id },
+            update: {},
+            create: {
+              id: user.id,
+              email: user.email.toLowerCase(),
+              displayName: user.displayName,
+              role: user.role,
+              avatarUrl: user.avatarUrl ?? null,
+              phoneNumber: user.phoneNumber ?? null,
+              preferredLanguage: user.preferredLanguage,
+              emailNotifications: user.emailNotifications,
+              smsNotifications: user.smsNotifications,
+            },
+          })
+          .catch((err) => {
+            if (!isUniqueConstraintError(err)) throw err;
+          });
       }
 
       for (const device of DEMO_DEVICES) {
-        await prisma.device.upsert({
-          where: { id: device.id },
-          update: {},
-          create: {
-            id: device.id,
-            boxCode: device.boxCode ?? null,
-            serialNumber: device.serialNumber,
-            model: device.model,
-            imei: device.imei ?? null,
-            macAddress: device.macAddress,
-            firmwareVersion: device.firmwareVersion,
-            batteryLevel: device.batteryLevel,
-            batteryVoltage: device.batteryVoltage ?? null,
-            signalStrength: device.signalStrength,
-            isOnline: false,
-            lastSeenAt: new Date(device.lastSeenAt),
-            networkType: device.networkType,
-            gpsStatus: device.gpsStatus,
-            updateIntervalSeconds: device.updateIntervalSeconds,
-            powerSaveMode: device.powerSaveMode,
-            locationSource: device.locationSource ?? null,
-            bluetooth: toJsonInput(device.bluetooth),
-          },
-        });
+        await prisma.device
+          .upsert({
+            where: { id: device.id },
+            update: {},
+            create: {
+              id: device.id,
+              boxCode: device.boxCode ?? null,
+              serialNumber: device.serialNumber,
+              model: device.model,
+              imei: device.imei ?? null,
+              macAddress: device.macAddress,
+              firmwareVersion: device.firmwareVersion,
+              batteryLevel: device.batteryLevel,
+              batteryVoltage: device.batteryVoltage ?? null,
+              signalStrength: device.signalStrength,
+              isOnline: false,
+              lastSeenAt: new Date(device.lastSeenAt),
+              networkType: device.networkType,
+              gpsStatus: device.gpsStatus,
+              updateIntervalSeconds: device.updateIntervalSeconds,
+              powerSaveMode: device.powerSaveMode,
+              locationSource: device.locationSource ?? null,
+              bluetooth: toJsonInput(device.bluetooth),
+            },
+          })
+          .catch((err) => {
+            if (!isUniqueConstraintError(err)) throw err;
+          });
       }
 
       for (const pet of DEMO_PETS) {
-        await prisma.pet.upsert({
-          where: { id: pet.id },
-          update: {},
-          create: {
-            id: pet.id,
-            userId: pet.userId,
-            name: pet.name,
-            species: pet.species,
-            breed: pet.breed,
-            age: pet.age,
-            gender: pet.gender,
-            weight: pet.weight,
-            coatColor: pet.coatColor ?? null,
-            healthNotes: pet.healthNotes ?? null,
-            primaryPhotoUrl: pet.primaryPhotoUrl,
-            batterySaver: pet.batterySaver,
-            proAlerts: pet.proAlerts,
-            deviceId: pet.deviceId ?? null,
-            qrCodeId: pet.qrCodeId,
-            isLost: pet.isLost,
-            photos: {
-              create: pet.photos.map((photo) => ({
-                id: photo.id,
-                url: photo.url,
-                isPrimary: photo.isPrimary,
-                caption: photo.caption ?? null,
-              })),
-            },
-            safeZones: {
-              create: DEMO_SAFE_ZONES.filter((z) => z.petId === pet.id).map((z) => ({
-                id: z.id,
-                name: z.name,
-                latitude: z.latitude,
-                longitude: z.longitude,
-                radius: z.radius,
-                isActive: z.isActive,
-              })),
-            },
-            vaccinations: {
-              create: DEMO_VACCINATIONS.filter((v) => v.petId === pet.id).map((v) => ({
-                id: v.id,
-                vaccineName: v.vaccineName,
-                administeredDate: new Date(v.administeredDate),
-                nextDueDate: v.nextDueDate ? new Date(v.nextDueDate) : null,
-                veterinarian: v.veterinarian ?? null,
-                clinicName: v.clinicName ?? null,
-                batchNumber: v.batchNumber ?? null,
-                notes: v.notes ?? null,
-              })),
-            },
-            ...(pet.publicProfile
-              ? {
-                  publicProfile: {
-                    create: {
-                      id: pet.publicProfile.id,
-                      qrCodeId: pet.publicProfile.qrCodeId,
-                      displayName: pet.publicProfile.displayName,
-                      species: pet.publicProfile.species,
-                      breed: pet.publicProfile.breed,
-                      photoUrl: pet.publicProfile.photoUrl,
-                      secondaryPhotos: pet.publicProfile.secondaryPhotos ?? [],
-                      contactPhone: pet.publicProfile.contactPhone,
-                      contactEmail: pet.publicProfile.contactEmail ?? null,
-                      allowDirectCall: pet.publicProfile.allowDirectCall,
-                      allowFoundReport: pet.publicProfile.allowFoundReport,
-                      specialNeeds: pet.publicProfile.specialNeeds ?? null,
-                      rewardNote: pet.publicProfile.rewardNote ?? null,
-                      customMessage: pet.publicProfile.customMessage ?? null,
-                      isLost: pet.publicProfile.isLost,
+        await prisma.pet
+          .upsert({
+            where: { id: pet.id },
+            update: {},
+            create: {
+              id: pet.id,
+              userId: pet.userId,
+              name: pet.name,
+              species: pet.species,
+              breed: pet.breed,
+              age: pet.age,
+              gender: pet.gender,
+              weight: pet.weight,
+              coatColor: pet.coatColor ?? null,
+              healthNotes: pet.healthNotes ?? null,
+              primaryPhotoUrl: pet.primaryPhotoUrl,
+              batterySaver: pet.batterySaver,
+              proAlerts: pet.proAlerts,
+              deviceId: pet.deviceId ?? null,
+              qrCodeId: pet.qrCodeId,
+              isLost: pet.isLost,
+              photos: {
+                createMany: {
+                  skipDuplicates: true,
+                  data: pet.photos.map((photo) => ({
+                    id: photo.id,
+                    url: photo.url,
+                    isPrimary: photo.isPrimary,
+                    caption: photo.caption ?? null,
+                  })),
+                },
+              },
+              safeZones: {
+                createMany: {
+                  skipDuplicates: true,
+                  data: DEMO_SAFE_ZONES.filter((z) => z.petId === pet.id).map((z) => ({
+                    id: z.id,
+                    name: z.name,
+                    latitude: z.latitude,
+                    longitude: z.longitude,
+                    radius: z.radius,
+                    isActive: z.isActive,
+                  })),
+                },
+              },
+              vaccinations: {
+                createMany: {
+                  skipDuplicates: true,
+                  data: DEMO_VACCINATIONS.filter((v) => v.petId === pet.id).map((v) => ({
+                    id: v.id,
+                    vaccineName: v.vaccineName,
+                    administeredDate: new Date(v.administeredDate),
+                    nextDueDate: v.nextDueDate ? new Date(v.nextDueDate) : null,
+                    veterinarian: v.veterinarian ?? null,
+                    clinicName: v.clinicName ?? null,
+                    batchNumber: v.batchNumber ?? null,
+                    notes: v.notes ?? null,
+                  })),
+                },
+              },
+              ...(pet.publicProfile
+                ? {
+                    publicProfile: {
+                      create: {
+                        id: pet.publicProfile.id,
+                        qrCodeId: pet.publicProfile.qrCodeId,
+                        displayName: pet.publicProfile.displayName,
+                        species: pet.publicProfile.species,
+                        breed: pet.publicProfile.breed,
+                        photoUrl: pet.publicProfile.photoUrl,
+                        secondaryPhotos: pet.publicProfile.secondaryPhotos ?? [],
+                        contactPhone: pet.publicProfile.contactPhone,
+                        contactEmail: pet.publicProfile.contactEmail ?? null,
+                        allowDirectCall: pet.publicProfile.allowDirectCall,
+                        allowFoundReport: pet.publicProfile.allowFoundReport,
+                        specialNeeds: pet.publicProfile.specialNeeds ?? null,
+                        rewardNote: pet.publicProfile.rewardNote ?? null,
+                        customMessage: pet.publicProfile.customMessage ?? null,
+                        isLost: pet.publicProfile.isLost,
+                      },
                     },
-                  },
-                }
-              : {}),
-          },
-        });
+                  }
+                : {}),
+            },
+          })
+          .catch((err) => {
+            if (!isUniqueConstraintError(err)) throw err;
+          });
       }
     })().catch((err) => {
       seedPromise = null;
@@ -518,27 +591,58 @@ export async function dbGetUserById(id: string): Promise<User | undefined> {
   return row ? mapUser(row) : undefined;
 }
 
-export async function dbAddUser(user: User): Promise<User> {
+export async function dbGetUserByEmail(email: string): Promise<User | undefined> {
   await ensureDatabaseSeeded();
-  const created = await getPrismaClient().user.upsert({
-    where: { email: user.email.toLowerCase() },
-    update: {
-      displayName: user.displayName,
-      phoneNumber: user.phoneNumber ?? null,
-    },
-    create: {
-      id: user.id,
-      email: user.email.toLowerCase(),
-      displayName: user.displayName,
-      role: user.role,
-      avatarUrl: user.avatarUrl ?? null,
-      phoneNumber: user.phoneNumber ?? null,
-      preferredLanguage: user.preferredLanguage,
-      emailNotifications: user.emailNotifications,
-      smsNotifications: user.smsNotifications,
-    },
+  const row = await getPrismaClient().user.findUnique({
+    where: { email: email.trim().toLowerCase() },
   });
-  return mapUser(created);
+  return row ? mapUser(row) : undefined;
+}
+
+export async function dbGetUserWithAuthByEmail(email: string): Promise<UserAuthRecord | undefined> {
+  await ensureDatabaseSeeded();
+  const row = await getPrismaClient().user.findUnique({
+    where: { email: email.trim().toLowerCase() },
+  });
+  if (!row) return undefined;
+  return {
+    user: mapUser(row),
+    passwordHash: row.passwordHash,
+  };
+}
+
+export async function dbAddUser(user: User, passwordHash?: string): Promise<User> {
+  await ensureDatabaseSeeded();
+  const normalizedEmail = user.email.trim().toLowerCase();
+  const prisma = getPrismaClient();
+
+  const existing = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+  if (existing) {
+    throw new Error('EMAIL_ALREADY_EXISTS');
+  }
+
+  try {
+    const created = await prisma.user.create({
+      data: {
+        id: user.id || generateId('usr'),
+        email: normalizedEmail,
+        passwordHash: passwordHash ?? null,
+        displayName: user.displayName,
+        role: user.role,
+        avatarUrl: user.avatarUrl ?? null,
+        phoneNumber: user.phoneNumber ?? null,
+        preferredLanguage: user.preferredLanguage,
+        emailNotifications: user.emailNotifications,
+        smsNotifications: user.smsNotifications,
+      },
+    });
+    return mapUser(created);
+  } catch (err) {
+    if (isUniqueConstraintError(err)) {
+      throw new Error('EMAIL_ALREADY_EXISTS');
+    }
+    throw err;
+  }
 }
 
 export async function dbUpdateUser(id: string, updates: Partial<User>): Promise<User | null> {
@@ -550,9 +654,8 @@ export async function dbUpdateUser(id: string, updates: Partial<User>): Promise<
     where: { id },
     data: {
       ...(updates.displayName !== undefined ? { displayName: updates.displayName } : {}),
-      ...(updates.email !== undefined ? { email: updates.email } : {}),
-      ...(updates.avatarUrl !== undefined ? { avatarUrl: updates.avatarUrl } : {}),
-      ...(updates.phoneNumber !== undefined ? { phoneNumber: updates.phoneNumber } : {}),
+      ...(updates.avatarUrl !== undefined ? { avatarUrl: updates.avatarUrl || null } : {}),
+      ...(updates.phoneNumber !== undefined ? { phoneNumber: updates.phoneNumber || null } : {}),
       ...(updates.preferredLanguage !== undefined ? { preferredLanguage: updates.preferredLanguage } : {}),
       ...(updates.emailNotifications !== undefined ? { emailNotifications: updates.emailNotifications } : {}),
       ...(updates.smsNotifications !== undefined ? { smsNotifications: updates.smsNotifications } : {}),
@@ -584,7 +687,7 @@ export async function dbGetPetById(id: string): Promise<Pet | undefined> {
 export async function dbGetPetByQrId(qrId: string): Promise<Pet | undefined> {
   await ensureDatabaseSeeded();
   const row = await getPrismaClient().pet.findFirst({
-    where: { qrCodeId: { equals: qrId, mode: 'insensitive' } },
+    where: { qrCodeId: { equals: qrId.trim(), mode: 'insensitive' } },
     include: PET_INCLUDE,
   });
   return row ? mapPet(row) : undefined;
@@ -597,6 +700,46 @@ export async function dbGetPetByDeviceId(deviceId: string): Promise<Pet | undefi
     include: PET_INCLUDE,
   });
   return row ? mapPet(row) : undefined;
+}
+
+/**
+ * Slim projection for high-frequency IoT telemetry & heartbeat pings:
+ * avoids fetching multi-MB base64 photos, vaccinations, and publicProfile rows.
+ */
+export async function dbGetPetForTelemetry(deviceId: string): Promise<TelemetryPet | undefined> {
+  await ensureDatabaseSeeded();
+  const row = await getPrismaClient().pet.findUnique({
+    where: { deviceId },
+    select: {
+      id: true,
+      userId: true,
+      name: true,
+      primaryPhotoUrl: true,
+      isLost: true,
+      proAlerts: true,
+      batterySaver: true,
+      deviceId: true,
+      safeZones: { orderBy: { createdAt: 'asc' } },
+      locationHistory: {
+        orderBy: { timestamp: 'desc' },
+        take: 1,
+      },
+    },
+  });
+
+  if (!row) return undefined;
+  return {
+    id: row.id,
+    userId: row.userId,
+    name: row.name,
+    primaryPhotoUrl: row.primaryPhotoUrl,
+    isLost: row.isLost,
+    proAlerts: row.proAlerts,
+    batterySaver: row.batterySaver,
+    deviceId: row.deviceId ?? undefined,
+    safeZones: row.safeZones.map(mapSafeZone),
+    latestLocation: row.locationHistory[0] ? mapLocation(row.locationHistory[0]) : undefined,
+  };
 }
 
 export async function dbCreatePet(
@@ -612,77 +755,99 @@ export async function dbCreatePet(
 ): Promise<Pet> {
   await ensureDatabaseSeeded();
   const prisma = getPrismaClient();
-  const id = `pet_${Date.now()}`;
-  const qrCodeId = `QR-${petData.name.toUpperCase().slice(0, 4)}-${Math.floor(1000 + Math.random() * 9000)}`;
 
-  if (petData.deviceId) {
-    await prisma.pet.updateMany({
-      where: { deviceId: petData.deviceId },
-      data: { deviceId: null },
+  const created = await prisma.$transaction(async (tx) => {
+    const id = generateId('pet');
+    const qrCodeId = generateQrCodeId(petData.name);
+    const targetDeviceId = petData.deviceId?.trim() || null;
+
+    if (targetDeviceId) {
+      const existingHolder = await tx.pet.findUnique({
+        where: { deviceId: targetDeviceId },
+        select: { id: true, userId: true },
+      });
+      if (existingHolder && existingHolder.userId !== petData.userId) {
+        throw new Error('DEVICE_OWNED_BY_OTHER_USER');
+      }
+      if (existingHolder) {
+        await tx.pet.update({
+          where: { id: existingHolder.id },
+          data: { deviceId: null },
+        });
+      }
+    }
+
+    const owner = await tx.user.findUnique({
+      where: { id: petData.userId },
+      select: { phoneNumber: true, email: true },
     });
-  }
 
-  const created = await prisma.pet.create({
-    data: {
-      id,
-      userId: petData.userId,
-      name: petData.name,
-      species: petData.species,
-      breed: petData.breed,
-      age: petData.age,
-      gender: petData.gender,
-      weight: petData.weight,
-      coatColor: petData.coatColor ?? null,
-      healthNotes: petData.healthNotes ?? null,
-      primaryPhotoUrl: petData.primaryPhotoUrl,
-      batterySaver: petData.batterySaver,
-      proAlerts: petData.proAlerts,
-      deviceId: petData.deviceId ?? null,
-      qrCodeId,
-      isLost: false,
-      photos: {
-        create: petData.photoUrls.map((url, i) => ({
-          id: `photo_${id}_${i}`,
-          url,
-          isPrimary: i === 0 || url === petData.primaryPhotoUrl,
-          caption: `${petData.name} - Photo ${i + 1}`,
-        })),
-      },
-      ...(petData.initialSafeZone && petData.initialSafeZone.name.trim()
-        ? {
-            safeZones: {
-              create: [
-                {
-                  id: `zone_${id}_${Date.now()}`,
-                  name: petData.initialSafeZone.name.trim(),
-                  latitude: petData.initialSafeZone.latitude ?? 13.7314,
-                  longitude: petData.initialSafeZone.longitude ?? 100.559,
-                  radius: Math.min(5000, Math.max(50, Number(petData.initialSafeZone.radius) || 300)),
-                  isActive: true,
-                },
-              ],
-            },
-          }
-        : {}),
-      publicProfile: {
-        create: {
-          id: `pub_${id}`,
-          qrCodeId,
-          displayName: petData.name,
-          species: petData.species,
-          breed: petData.breed,
-          photoUrl: petData.primaryPhotoUrl,
-          secondaryPhotos: petData.photoUrls.slice(1),
-          contactPhone: '081-234-5678',
-          contactEmail: 'demo@pawsandco.com',
-          allowDirectCall: true,
-          allowFoundReport: true,
-          isLost: false,
-          customMessage: `ยินดีต้อนรับสู่หน้าข้อมูลของ ${petData.name}`,
+    const cleanPhotos = (petData.photoUrls || []).filter(Boolean).slice(0, 5);
+    const primaryUrl = petData.primaryPhotoUrl || cleanPhotos[0] || '/images/default-avatar.svg';
+    const photosToCreate = cleanPhotos.length > 0 ? cleanPhotos : [primaryUrl];
+
+    return tx.pet.create({
+      data: {
+        id,
+        userId: petData.userId,
+        name: petData.name,
+        species: petData.species,
+        breed: petData.breed,
+        age: petData.age,
+        gender: petData.gender,
+        weight: petData.weight,
+        coatColor: petData.coatColor ?? null,
+        healthNotes: petData.healthNotes ?? null,
+        primaryPhotoUrl: primaryUrl,
+        batterySaver: petData.batterySaver,
+        proAlerts: petData.proAlerts,
+        deviceId: targetDeviceId,
+        qrCodeId,
+        isLost: false,
+        photos: {
+          create: photosToCreate.map((url, i) => ({
+            id: generateId(`photo_${i}`),
+            url,
+            isPrimary: url === primaryUrl || (i === 0 && !photosToCreate.includes(primaryUrl)),
+            caption: `${petData.name} - Photo ${i + 1}`,
+          })),
+        },
+        ...(petData.initialSafeZone && petData.initialSafeZone.name.trim()
+          ? {
+              safeZones: {
+                create: [
+                  {
+                    id: generateId('zone'),
+                    name: petData.initialSafeZone.name.trim(),
+                    latitude: petData.initialSafeZone.latitude ?? 13.7314,
+                    longitude: petData.initialSafeZone.longitude ?? 100.559,
+                    radius: Math.min(5000, Math.max(50, Number(petData.initialSafeZone.radius) || 300)),
+                    isActive: true,
+                  },
+                ],
+              },
+            }
+          : {}),
+        publicProfile: {
+          create: {
+            id: generateId('pub'),
+            qrCodeId,
+            displayName: petData.name,
+            species: petData.species,
+            breed: petData.breed,
+            photoUrl: primaryUrl,
+            secondaryPhotos: photosToCreate.filter((u) => u !== primaryUrl),
+            contactPhone: owner?.phoneNumber || '',
+            contactEmail: owner?.email || null,
+            allowDirectCall: Boolean(owner?.phoneNumber),
+            allowFoundReport: true,
+            isLost: false,
+            customMessage: `ยินดีต้อนรับสู่หน้าข้อมูลของ ${petData.name}`,
+          },
         },
       },
-    },
-    include: PET_INCLUDE,
+      include: PET_INCLUDE,
+    });
   });
 
   return mapPet(created);
@@ -691,95 +856,212 @@ export async function dbCreatePet(
 export async function dbUpdatePet(id: string, updates: Partial<Pet>): Promise<Pet | null> {
   await ensureDatabaseSeeded();
   const prisma = getPrismaClient();
-  const existing = await prisma.pet.findUnique({ where: { id }, include: { publicProfile: true } });
-  if (!existing) return null;
 
-  // Enforce 1-to-1 device binding if deviceId changes
-  if (typeof updates.deviceId === 'string' && updates.deviceId.trim()) {
-    const targetDeviceId = updates.deviceId.trim();
-    await prisma.pet.updateMany({
-      where: { deviceId: targetDeviceId, id: { not: id } },
-      data: { deviceId: null },
-    });
-  }
-
-  await prisma.pet.update({
-    where: { id },
-    data: {
-      ...(updates.name !== undefined ? { name: updates.name } : {}),
-      ...(updates.species !== undefined ? { species: updates.species } : {}),
-      ...(updates.breed !== undefined ? { breed: updates.breed } : {}),
-      ...(updates.age !== undefined ? { age: Number(updates.age) } : {}),
-      ...(updates.gender !== undefined ? { gender: updates.gender } : {}),
-      ...(updates.weight !== undefined ? { weight: Number(updates.weight) } : {}),
-      ...(updates.coatColor !== undefined ? { coatColor: updates.coatColor } : {}),
-      ...(updates.healthNotes !== undefined ? { healthNotes: updates.healthNotes } : {}),
-      ...(updates.primaryPhotoUrl !== undefined ? { primaryPhotoUrl: updates.primaryPhotoUrl } : {}),
-      ...(updates.batterySaver !== undefined ? { batterySaver: updates.batterySaver } : {}),
-      ...(updates.proAlerts !== undefined ? { proAlerts: updates.proAlerts } : {}),
-      ...(updates.isLost !== undefined ? { isLost: updates.isLost } : {}),
-      ...(updates.deviceId !== undefined ? { deviceId: updates.deviceId?.trim() || null } : {}),
-    },
-  });
-
-  if (Array.isArray(updates.safeZones)) {
-    await prisma.safeZone.deleteMany({ where: { petId: id } });
-    if (updates.safeZones.length > 0) {
-      await prisma.safeZone.createMany({
-        data: updates.safeZones.map((z) => ({
-          id: z.id || `zone_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          petId: id,
-          name: z.name,
-          latitude: z.latitude,
-          longitude: z.longitude,
-          radius: Math.min(5000, Math.max(50, Number(z.radius) || 300)),
-          isActive: z.isActive ?? true,
-        })),
-      });
-    }
-  }
-
-  if (updates.publicProfile && existing.publicProfile) {
-    const pp = updates.publicProfile;
-    await prisma.publicPetProfile.update({
-      where: { petId: id },
-      data: {
-        displayName: pp.displayName,
-        species: pp.species,
-        breed: pp.breed,
-        photoUrl: pp.photoUrl,
-        secondaryPhotos: pp.secondaryPhotos ?? [],
-        contactPhone: pp.contactPhone,
-        contactEmail: pp.contactEmail ?? null,
-        allowDirectCall: pp.allowDirectCall,
-        allowFoundReport: pp.allowFoundReport,
-        specialNeeds: pp.specialNeeds ?? null,
-        rewardNote: pp.rewardNote ?? null,
-        customMessage: pp.customMessage ?? null,
-        isLost: typeof updates.isLost === 'boolean' ? updates.isLost : pp.isLost,
+  const refreshed = await prisma.$transaction(async (tx) => {
+    const existing = await tx.pet.findUnique({
+      where: { id },
+      include: {
+        publicProfile: true,
+        safeZones: { select: { id: true } },
+        photos: { select: { id: true } },
+        vaccinations: { select: { id: true } },
       },
     });
-  } else if (typeof updates.isLost === 'boolean' && existing.publicProfile) {
-    await prisma.publicPetProfile.update({
-      where: { petId: id },
-      data: { isLost: updates.isLost },
+    if (!existing) return null;
+
+    // Enforce 1-to-1 device binding without cross-tenant hijacking
+    const nextDeviceId =
+      updates.deviceId !== undefined
+        ? updates.deviceId?.trim() || null
+        : existing.deviceId;
+
+    if (updates.deviceId !== undefined && nextDeviceId) {
+      const existingHolder = await tx.pet.findUnique({
+        where: { deviceId: nextDeviceId },
+        select: { id: true, userId: true },
+      });
+      if (existingHolder && existingHolder.id !== id) {
+        if (existingHolder.userId !== existing.userId) {
+          throw new Error('DEVICE_OWNED_BY_OTHER_USER');
+        }
+        await tx.pet.update({
+          where: { id: existingHolder.id },
+          data: { deviceId: null },
+        });
+      }
+    }
+
+    const parsedAge = updates.age !== undefined ? Number(updates.age) : undefined;
+    const parsedWeight = updates.weight !== undefined ? Number(updates.weight) : undefined;
+
+    await tx.pet.update({
+      where: { id },
+      data: {
+        ...(updates.name !== undefined ? { name: updates.name } : {}),
+        ...(updates.species !== undefined ? { species: updates.species } : {}),
+        ...(updates.breed !== undefined ? { breed: updates.breed } : {}),
+        ...(parsedAge !== undefined && Number.isFinite(parsedAge) ? { age: parsedAge } : {}),
+        ...(updates.gender !== undefined ? { gender: updates.gender } : {}),
+        ...(parsedWeight !== undefined && Number.isFinite(parsedWeight) ? { weight: parsedWeight } : {}),
+        ...(updates.coatColor !== undefined ? { coatColor: updates.coatColor ?? null } : {}),
+        ...(updates.healthNotes !== undefined ? { healthNotes: updates.healthNotes ?? null } : {}),
+        ...(updates.primaryPhotoUrl !== undefined ? { primaryPhotoUrl: updates.primaryPhotoUrl } : {}),
+        ...(updates.batterySaver !== undefined ? { batterySaver: updates.batterySaver } : {}),
+        ...(updates.proAlerts !== undefined ? { proAlerts: updates.proAlerts } : {}),
+        ...(updates.isLost !== undefined ? { isLost: updates.isLost } : {}),
+        ...(updates.deviceId !== undefined ? { deviceId: nextDeviceId } : {}),
+      },
     });
-  }
 
-  const targetDeviceId = updates.deviceId?.trim() || existing.deviceId;
-  if (typeof updates.batterySaver === 'boolean' && targetDeviceId) {
-    await prisma.device
-      .update({
-        where: { id: targetDeviceId },
-        data: {
-          powerSaveMode: updates.batterySaver,
-          updateIntervalSeconds: updates.batterySaver ? 300 : 10,
+    // Atomically persist gallery photos
+    if (Array.isArray(updates.photos)) {
+      const ownedPhotoIds = new Set(existing.photos.map((p) => p.id));
+      const usedPhotoIds = new Set<string>();
+      const cleanPhotos = updates.photos.filter((p) => p && typeof p.url === 'string' && p.url.length > 0).slice(0, 5);
+
+      await tx.petPhoto.deleteMany({ where: { petId: id } });
+      if (cleanPhotos.length > 0) {
+        await tx.petPhoto.createMany({
+          data: cleanPhotos.map((p, idx) => {
+            const candidateId =
+              p.id && ownedPhotoIds.has(p.id) && !usedPhotoIds.has(p.id)
+                ? p.id
+                : generateId(`photo_${idx}`);
+            usedPhotoIds.add(candidateId);
+            return {
+              id: candidateId,
+              petId: id,
+              url: p.url,
+              isPrimary: Boolean(p.isPrimary),
+              caption: p.caption ?? null,
+            };
+          }),
+        });
+      }
+    }
+
+    // Atomically persist vaccination records
+    if (Array.isArray(updates.vaccinations)) {
+      const ownedVacIds = new Set(existing.vaccinations.map((v) => v.id));
+      const usedVacIds = new Set<string>();
+      const cleanVacs = updates.vaccinations
+        .filter((v) => v && typeof v.vaccineName === 'string' && v.vaccineName.trim().length > 0)
+        .slice(0, 50);
+
+      await tx.vaccination.deleteMany({ where: { petId: id } });
+      if (cleanVacs.length > 0) {
+        await tx.vaccination.createMany({
+          data: cleanVacs.map((v, idx) => {
+            const candidateId =
+              v.id && ownedVacIds.has(v.id) && !usedVacIds.has(v.id)
+                ? v.id
+                : generateId(`vac_${idx}`);
+            usedVacIds.add(candidateId);
+            return {
+              id: candidateId,
+              petId: id,
+              vaccineName: v.vaccineName.trim(),
+              administeredDate: safeParseDate(v.administeredDate, new Date())!,
+              nextDueDate: safeParseDate(v.nextDueDate),
+              veterinarian: v.veterinarian ?? null,
+              clinicName: v.clinicName ?? null,
+              batchNumber: v.batchNumber ?? null,
+              notes: v.notes ?? null,
+            };
+          }),
+        });
+      }
+    }
+
+    // Atomically persist safe zones with scoped IDs (prevents cross-pet P2002 collisions)
+    if (Array.isArray(updates.safeZones)) {
+      const ownedZoneIds = new Set(existing.safeZones.map((z) => z.id));
+      const usedZoneIds = new Set<string>();
+      await tx.safeZone.deleteMany({ where: { petId: id } });
+      if (updates.safeZones.length > 0) {
+        await tx.safeZone.createMany({
+          data: updates.safeZones.slice(0, 20).map((z, idx) => {
+            const candidateId =
+              z.id && ownedZoneIds.has(z.id) && !usedZoneIds.has(z.id)
+                ? z.id
+                : generateId(`zone_${idx}`);
+            usedZoneIds.add(candidateId);
+            return {
+              id: candidateId,
+              petId: id,
+              name: z.name,
+              latitude: z.latitude,
+              longitude: z.longitude,
+              radius: Math.min(5000, Math.max(50, Number(z.radius) || 300)),
+              isActive: z.isActive ?? true,
+            };
+          }),
+        });
+      }
+    }
+
+    // Upsert publicProfile so updates are never silently dropped
+    if (updates.publicProfile) {
+      const pp = updates.publicProfile;
+      const isLostVal = typeof updates.isLost === 'boolean' ? updates.isLost : pp.isLost;
+      await tx.publicPetProfile.upsert({
+        where: { petId: id },
+        update: {
+          displayName: pp.displayName,
+          species: pp.species,
+          breed: pp.breed,
+          photoUrl: pp.photoUrl,
+          secondaryPhotos: pp.secondaryPhotos ?? [],
+          contactPhone: pp.contactPhone,
+          contactEmail: pp.contactEmail ?? null,
+          allowDirectCall: pp.allowDirectCall,
+          allowFoundReport: pp.allowFoundReport,
+          specialNeeds: pp.specialNeeds ?? null,
+          rewardNote: pp.rewardNote ?? null,
+          customMessage: pp.customMessage ?? null,
+          isLost: isLostVal,
         },
-      })
-      .catch(() => null);
-  }
+        create: {
+          id: generateId('pub'),
+          petId: id,
+          qrCodeId: existing.qrCodeId,
+          displayName: pp.displayName,
+          species: pp.species,
+          breed: pp.breed,
+          photoUrl: pp.photoUrl,
+          secondaryPhotos: pp.secondaryPhotos ?? [],
+          contactPhone: pp.contactPhone,
+          contactEmail: pp.contactEmail ?? null,
+          allowDirectCall: pp.allowDirectCall,
+          allowFoundReport: pp.allowFoundReport,
+          specialNeeds: pp.specialNeeds ?? null,
+          rewardNote: pp.rewardNote ?? null,
+          customMessage: pp.customMessage ?? null,
+          isLost: isLostVal,
+        },
+      });
+    } else if (typeof updates.isLost === 'boolean' && existing.publicProfile) {
+      await tx.publicPetProfile.update({
+        where: { petId: id },
+        data: { isLost: updates.isLost },
+      });
+    }
 
-  const refreshed = await prisma.pet.findUnique({ where: { id }, include: PET_INCLUDE });
+    if (typeof updates.batterySaver === 'boolean' && nextDeviceId) {
+      await tx.device
+        .update({
+          where: { id: nextDeviceId },
+          data: {
+            powerSaveMode: updates.batterySaver,
+            updateIntervalSeconds: updates.batterySaver ? 300 : 10,
+          },
+        })
+        .catch(() => null);
+    }
+
+    return tx.pet.findUnique({ where: { id }, include: PET_INCLUDE });
+  });
+
   return refreshed ? mapPet(refreshed) : null;
 }
 
@@ -804,10 +1086,24 @@ export async function dbGetSafeZonesByPetId(petId: string): Promise<SafeZone[]> 
 }
 
 // --- Locations ---
-export async function dbGetLocationsByPetId(petId: string, limit = 1000): Promise<LocationHistory[]> {
+export async function dbGetLocationsByPetId(
+  petId: string,
+  options: { limit?: number; from?: string; to?: string } = {}
+): Promise<LocationHistory[]> {
   await ensureDatabaseSeeded();
+  const limit = Math.min(Math.max(options.limit ?? 1000, 1), 2000);
+  const fromDate = safeParseDate(options.from);
+  const toDate = safeParseDate(options.to);
+
+  const timestampFilter: Prisma.DateTimeFilter = {};
+  if (fromDate) timestampFilter.gte = fromDate;
+  if (toDate) timestampFilter.lte = toDate;
+
   const rows = await getPrismaClient().locationHistory.findMany({
-    where: { petId },
+    where: {
+      petId,
+      ...(fromDate || toDate ? { timestamp: timestampFilter } : {}),
+    },
     orderBy: { timestamp: 'desc' },
     take: limit,
   });
@@ -829,7 +1125,7 @@ export async function dbRecordLocation(location: Omit<LocationHistory, 'id'>): P
   await ensureDatabaseSeeded();
   const created = await getPrismaClient().locationHistory.create({
     data: {
-      id: `loc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      id: generateId('loc'),
       petId: location.petId,
       deviceId: location.deviceId ?? null,
       messageId: location.messageId ?? null,
@@ -849,8 +1145,8 @@ export async function dbRecordLocation(location: Omit<LocationHistory, 'id'>): P
       locationSource: location.locationSource ?? null,
       bluetooth: toJsonInput(location.bluetooth),
       note: location.note ?? null,
-      timestamp: new Date(location.timestamp),
-      receivedAt: location.receivedAt ? new Date(location.receivedAt) : new Date(),
+      timestamp: safeParseDate(location.timestamp, new Date())!,
+      receivedAt: safeParseDate(location.receivedAt, new Date())!,
     },
   });
   return mapLocation(created);
@@ -871,30 +1167,31 @@ export async function dbGetDeviceById(id: string): Promise<Device | undefined> {
 
 export async function dbUpdateDevice(id: string, updates: Partial<Device>): Promise<Device | null> {
   await ensureDatabaseSeeded();
-  const existing = await getPrismaClient().device.findUnique({ where: { id } });
-  if (!existing) return null;
-
-  const updated = await getPrismaClient().device.update({
-    where: { id },
-    data: {
-      ...(updates.boxCode !== undefined ? { boxCode: updates.boxCode } : {}),
-      ...(updates.firmwareVersion !== undefined ? { firmwareVersion: updates.firmwareVersion } : {}),
-      ...(updates.batteryLevel !== undefined ? { batteryLevel: updates.batteryLevel } : {}),
-      ...(updates.batteryVoltage !== undefined ? { batteryVoltage: updates.batteryVoltage } : {}),
-      ...(updates.signalStrength !== undefined ? { signalStrength: updates.signalStrength } : {}),
-      ...(updates.isOnline !== undefined ? { isOnline: updates.isOnline } : {}),
-      ...(updates.lastSeenAt !== undefined ? { lastSeenAt: new Date(updates.lastSeenAt) } : {}),
-      ...(updates.networkType !== undefined ? { networkType: updates.networkType } : {}),
-      ...(updates.gpsStatus !== undefined ? { gpsStatus: updates.gpsStatus } : {}),
-      ...(updates.updateIntervalSeconds !== undefined
-        ? { updateIntervalSeconds: updates.updateIntervalSeconds }
-        : {}),
-      ...(updates.powerSaveMode !== undefined ? { powerSaveMode: updates.powerSaveMode } : {}),
-      ...(updates.locationSource !== undefined ? { locationSource: updates.locationSource } : {}),
-      ...(updates.bluetooth !== undefined ? { bluetooth: toJsonInput(updates.bluetooth) } : {}),
-    },
-  });
-  return mapDevice(updated);
+  try {
+    const updated = await getPrismaClient().device.update({
+      where: { id },
+      data: {
+        ...(updates.boxCode !== undefined ? { boxCode: updates.boxCode } : {}),
+        ...(updates.firmwareVersion !== undefined ? { firmwareVersion: updates.firmwareVersion } : {}),
+        ...(updates.batteryLevel !== undefined ? { batteryLevel: updates.batteryLevel } : {}),
+        ...(updates.batteryVoltage !== undefined ? { batteryVoltage: updates.batteryVoltage } : {}),
+        ...(updates.signalStrength !== undefined ? { signalStrength: updates.signalStrength } : {}),
+        ...(updates.isOnline !== undefined ? { isOnline: updates.isOnline } : {}),
+        ...(updates.lastSeenAt !== undefined ? { lastSeenAt: safeParseDate(updates.lastSeenAt, new Date())! } : {}),
+        ...(updates.networkType !== undefined ? { networkType: updates.networkType } : {}),
+        ...(updates.gpsStatus !== undefined ? { gpsStatus: updates.gpsStatus } : {}),
+        ...(updates.updateIntervalSeconds !== undefined
+          ? { updateIntervalSeconds: updates.updateIntervalSeconds }
+          : {}),
+        ...(updates.powerSaveMode !== undefined ? { powerSaveMode: updates.powerSaveMode } : {}),
+        ...(updates.locationSource !== undefined ? { locationSource: updates.locationSource } : {}),
+        ...(updates.bluetooth !== undefined ? { bluetooth: toJsonInput(updates.bluetooth) } : {}),
+      },
+    });
+    return mapDevice(updated);
+  } catch {
+    return null;
+  }
 }
 
 // --- Indoor Anchors ---
@@ -998,7 +1295,7 @@ export async function dbAddAlert(
       isRead: false,
       latitude: alert.location?.latitude ?? null,
       longitude: alert.location?.longitude ?? null,
-      timestamp: alert.timestamp ? new Date(alert.timestamp) : new Date(),
+      timestamp: safeParseDate(alert.timestamp, new Date())!,
     },
   });
   return mapAlert(created);

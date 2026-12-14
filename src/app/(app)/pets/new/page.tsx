@@ -126,7 +126,7 @@ export default function AddPetPage() {
       healthNotes: '',
       primaryPhotoUrl: PRESET_PET_PHOTOS[0],
       photoUrls: [PRESET_PET_PHOTOS[0], PRESET_PET_PHOTOS[1]],
-      deviceId: DEMO_DEVICES[0].id,
+      deviceId: '',
       batterySaver: false,
       proAlerts: true,
     },
@@ -474,7 +474,7 @@ export default function AddPetPage() {
                 const isPrimary = url === primaryPhoto;
                 return (
                   <div
-                    key={`${url.slice(0, 48)}-${idx}`}
+                    key={`photo-${idx}-${url.length}-${url.slice(-16)}`}
                     className={`relative group rounded-xl overflow-hidden aspect-square border-2 shadow-sm transition-all ${
                       isPrimary
                         ? 'border-primary ring-2 ring-primary-200'

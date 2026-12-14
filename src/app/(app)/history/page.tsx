@@ -41,11 +41,19 @@ function getEventPresentation(event: LocationHistory) {
   return { label: event.note || 'กำลังเคลื่อนไหว', tone: 'primary', Icon: Footprints };
 }
 
+function getLocalDateString(date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export default function HistoryPage() {
   const { pets } = usePets();
   const { t, locale } = useLanguage();
-  const [selectedPetId, setSelectedPetId] = useState('pet_piggy_01');
-  const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [selectedPetId, setSelectedPetId] = useState('');
+  // Empty string means "all recent dates" so historical telemetry is immediately visible; choosing a date filters that local day
+  const [selectedDate, setSelectedDate] = useState<string>('');
   
   // Sheet mode: 'collapsed' (slides down, compact bar), 'peek' (half), 'expanded' (full)
   const [sheetMode, setSheetMode] = useState<SheetMode>('peek');
@@ -54,7 +62,33 @@ export default function HistoryPage() {
   // Desktop timeline visibility toggle
   const [desktopPanelOpen, setDesktopPanelOpen] = useState(true);
 
-  const { locations, statistics, isLoading } = useLocations(selectedPetId);
+  const { fromIso, toIso } = useMemo(() => {
+    if (!selectedDate) return { fromIso: undefined, toIso: undefined };
+    const start = new Date(`${selectedDate}T00:00:00`);
+    const end = new Date(`${selectedDate}T23:59:59.999`);
+    if (isNaN(start.getTime()) || isNaN(end.getTime())) {
+      return { fromIso: undefined, toIso: undefined };
+    }
+    return { fromIso: start.toISOString(), toIso: end.toISOString() };
+  }, [selectedDate]);
+
+  const { locations, statistics, isLoading } = useLocations(selectedPetId, fromIso, toIso);
+
+  const behaviorSummary = useMemo(() => {
+    if (locations.length === 0) {
+      return selectedDate ? 'ไม่พบข้อมูลพิกัดในวันที่เลือก' : 'ยังไม่มีประวัติการเดินทาง';
+    }
+    if (locations.some((l) => l.eventType === 'SOS_TRIGGERED')) {
+      return 'มีสัญญาณฉุกเฉิน SOS ในช่วงเวลานี้';
+    }
+    if (locations.some((l) => l.eventType === 'LEFT_ZONE')) {
+      return 'มีการออกนอกพื้นที่ปลอดภัยในช่วงเวลานี้';
+    }
+    if (statistics.totalDistanceKm > 0.1) {
+      return `เคลื่อนไหวรวม ${statistics.totalDistanceKm} กม. อยู่ในเกณฑ์ปกติ`;
+    }
+    return 'พักผ่อน/เคลื่อนไหวระยะสั้นในพื้นที่ปลอดภัย';
+  }, [locations, selectedDate, statistics.totalDistanceKm]);
 
   useEffect(() => {
     if (pets.length > 0 && !pets.some((pet) => pet.id === selectedPetId)) {
@@ -126,16 +160,27 @@ export default function HistoryPage() {
             </select>
             <ChevronDown className="pointer-events-none absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-surface-400" />
           </label>
-          <label className="relative">
-            <span className="sr-only">{t('history.selectDate')}</span>
-            <CalendarDays className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-primary-600" />
-            <input
-              type="date"
-              value={selectedDate}
-              onChange={(event) => setSelectedDate(event.target.value)}
-              className="min-h-[48px] w-full rounded-2xl border border-surface-200 bg-white py-3 pl-11 pr-4 text-sm font-bold text-surface-800 shadow-subtle outline-none focus:border-primary-400 focus:ring-4 focus:ring-primary-100"
-            />
-          </label>
+          <div className="flex gap-2">
+            <label className="relative flex-1">
+              <span className="sr-only">{t('history.selectDate')}</span>
+              <CalendarDays className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-primary-600" />
+              <input
+                type="date"
+                value={selectedDate}
+                max={getLocalDateString()}
+                onChange={(event) => setSelectedDate(event.target.value)}
+                className="min-h-[48px] w-full rounded-2xl border border-surface-200 bg-white py-3 pl-11 pr-3 text-sm font-bold text-surface-800 shadow-subtle outline-none focus:border-primary-400 focus:ring-4 focus:ring-primary-100"
+              />
+            </label>
+            <button
+              type="button"
+              onClick={() => setSelectedDate(selectedDate ? '' : getLocalDateString())}
+              className="min-h-[48px] px-3.5 rounded-2xl border border-surface-200 bg-white text-xs font-bold text-surface-700 hover:bg-surface-50 shadow-subtle transition whitespace-nowrap"
+              title={selectedDate ? 'แสดงทุกวัน' : 'กรองเฉพาะวันนี้'}
+            >
+              {selectedDate ? 'ทั้งหมด' : 'วันนี้'}
+            </button>
+          </div>
         </div>
       </section>
 
@@ -245,7 +290,7 @@ export default function HistoryPage() {
               { label: t('history.totalDistance'), value: `${statistics.totalDistanceKm} กม.`, Icon: Navigation, color: 'text-primary-600' },
               { label: t('history.duration'), value: `${statistics.durationMinutes} นาที`, Icon: Clock3, color: 'text-danger-600' },
               { label: t('history.batteryUsed'), value: `${statistics.batteryConsumedPercent}%`, Icon: Battery, color: 'text-success-600' },
-              { label: 'สรุปพฤติกรรมวันนี้', value: 'เดินเล่นในระยะปกติและกลับเข้าบ้านเรียบร้อย', Icon: Lightbulb, color: 'text-secondary-600' },
+              { label: 'สรุปพฤติกรรม', value: behaviorSummary, Icon: Lightbulb, color: 'text-secondary-600' },
             ].map((item) => (
               <div key={item.label} className="flex min-w-0 items-center gap-3 px-4 first:pl-0 last:pr-0">
                 <item.Icon className={`h-5 w-5 flex-shrink-0 ${item.color}`} />

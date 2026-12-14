@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { MapContainer, TileLayer, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -35,22 +35,32 @@ function ChangeView({
 }) {
   const map = useMap();
   const [lat, lng] = center;
+  const lastCenterRef = useRef<[number, number] | null>(null);
+  const lastHandledTriggerRef = useRef<number>(focusTrigger ?? 0);
+  const lastHandledCircleTriggerRef = useRef<number>(0);
 
+  // Pan only when the target coordinate actually moves significantly (never fight manual user panning)
   useEffect(() => {
-    const current = map.getCenter();
-    const distanceMoved = Math.hypot(current.lat - lat, current.lng - lng);
-    if (distanceMoved > 0.0002) {
+    const prev = lastCenterRef.current;
+    lastCenterRef.current = [lat, lng];
+    if (!prev) return;
+
+    const delta = Math.hypot(prev[0] - lat, prev[1] - lng);
+    if (delta > 0.0002) {
       map.panTo([lat, lng], { animate: true, duration: 0.4 });
     }
   }, [lat, lng, map]);
 
+  // Execute flyTo ONLY when focusTrigger increments (fixes permanent flyTo loop on telemetry polls!)
   useEffect(() => {
-    if (!focusTrigger) return;
+    if (!focusTrigger || focusTrigger === lastHandledTriggerRef.current) return;
+    lastHandledTriggerRef.current = focusTrigger;
     map.flyTo([lat, lng], zoom, { animate: true, duration: 0.5 });
   }, [focusTrigger, lat, lng, zoom, map]);
 
   useEffect(() => {
-    if (!focusCircle) return;
+    if (!focusCircle || focusCircle.trigger === lastHandledCircleTriggerRef.current) return;
+    lastHandledCircleTriggerRef.current = focusCircle.trigger;
     const bounds = L.latLng(focusCircle.latitude, focusCircle.longitude).toBounds(
       Math.max(focusCircle.radius, 50) * 2.4
     );

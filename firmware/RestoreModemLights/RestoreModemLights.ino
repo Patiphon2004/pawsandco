@@ -83,6 +83,8 @@ void sendCommand(const char *command) {
   }
 }
 
+bool serial1Ready = false;
+
 void setup() {
   Serial.begin(115200);
   delay(1000);
@@ -94,6 +96,7 @@ void setup() {
   }
 
   Serial1.begin(115200, SERIAL_8N1, MODEM_RX_PIN, MODEM_TX_PIN);
+  serial1Ready = true;
   pressModemPowerKey();
 
   // Give the modem time to boot and light its STATUS LED.
@@ -106,6 +109,10 @@ void setup() {
 }
 
 void loop() {
+  if (!serial1Ready) {
+    delay(1000);
+    return;
+  }
   while (Serial1.available()) {
     Serial.write(Serial1.read());
   }

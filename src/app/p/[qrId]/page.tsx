@@ -168,14 +168,20 @@ export default function PublicPetProfilePage() {
       >
         {/* Found Banner (Switches to Emergency Lost Pet alert if isLost is true) */}
         {profile.isLost ? (
-          <div className="p-4 rounded-2xl bg-danger-50 border-2 border-danger-300 text-left space-y-1.5 animate-pulse-subtle">
+          <div className="p-4 rounded-2xl bg-danger-50 border-2 border-danger-300 text-left space-y-1.5 animate-pulse-soft">
             <div className="flex items-center gap-2 text-danger-700 font-extrabold text-sm sm:text-base">
               <span className="flex h-3 w-3 rounded-full bg-danger-600 animate-ping" />
               <AlertTriangle className="w-5 h-5 text-danger-600 flex-shrink-0" />
-              <span>🚨 สัตว์เลี้ยงตัวนี้กำลังพลัดหลง! (เจ้าของตามหาด่วน)</span>
+              <span>
+                {locale === 'th'
+                  ? 'สัตว์เลี้ยงตัวนี้กำลังพลัดหลง! (เจ้าของตามหาด่วน)'
+                  : 'Lost Pet Alert! (Urgent Search)'}
+              </span>
             </div>
             <p className="text-xs text-danger-900 font-semibold leading-relaxed">
-              เจ้าของได้เปิดสัญญาณฉุกเฉินตามหาน้อง หากคุณพบเห็น กรุณาช่วยดูแลน้องในที่ปลอดภัย และกดปุ่มโทรหาเจ้าของด้านล่างนี้ทันที ขอบพระคุณมากครับ
+              {locale === 'th'
+                ? 'เจ้าของได้เปิดสัญญาณฉุกเฉินตามหาน้อง หากคุณพบเห็น กรุณาช่วยดูแลน้องในที่ปลอดภัย และติดต่อเจ้าของด้านล่างนี้ทันที ขอบพระคุณมากครับ'
+                : 'The owner has marked this pet as missing. If you found them, please keep them safe and contact the owner below immediately.'}
             </p>
           </div>
         ) : (
@@ -192,14 +198,25 @@ export default function PublicPetProfilePage() {
 
         {/* Pet Primary Photo with Halo */}
         <div className="relative mx-auto w-36 h-36 sm:w-40 sm:h-40">
-          <img
-            src={profile.photoUrl}
-            alt={profile.displayName}
-            className={cn(
-              'w-full h-full rounded-full object-cover border-4 border-white shadow-lg',
-              profile.isLost ? 'ring-4 ring-danger-500 animate-pulse' : 'ring-4 ring-primary-100'
-            )}
-          />
+          {profile.photoUrl ? (
+            <img
+              src={profile.photoUrl}
+              alt={profile.displayName}
+              className={cn(
+                'w-full h-full rounded-full object-cover border-4 border-white shadow-lg',
+                profile.isLost ? 'ring-4 ring-danger-500 animate-pulse' : 'ring-4 ring-primary-100'
+              )}
+            />
+          ) : (
+            <div
+              className={cn(
+                'w-full h-full rounded-full bg-primary-50 text-primary-700 flex items-center justify-center border-4 border-white shadow-lg',
+                profile.isLost ? 'ring-4 ring-danger-500 animate-pulse' : 'ring-4 ring-primary-100'
+              )}
+            >
+              <PawPrint className="w-12 h-12" aria-hidden="true" />
+            </div>
+          )}
           {profile.isLost ? (
             <span className="absolute bottom-1 right-0 rounded-full bg-danger-600 px-2.5 py-1 text-white text-[11px] font-extrabold shadow-md flex items-center gap-1 border-2 border-white">
               <AlertTriangle className="h-3.5 w-3.5" />
@@ -222,36 +239,44 @@ export default function PublicPetProfilePage() {
           </p>
         </div>
 
-        {/* Direct Emergency Call Button */}
+        {/* Direct Emergency Call & Report Buttons (respect privacy flags) */}
         <div className="space-y-3 pt-2">
-          <a
-            href={`tel:${profile.contactPhone}`}
-            className="block"
-          >
-            <Button
-              variant="primary"
-              size="lg"
-              className={cn(
-                'w-full py-4 text-base font-extrabold shadow-lg focus-visible:outline-none transition-all',
-                profile.isLost
-                  ? 'bg-danger-600 hover:bg-danger-700 ring-4 ring-danger-200'
-                  : 'bg-success hover:bg-success-600 ring-2 ring-success-100'
-              )}
-              leftIcon={<PhoneCall className="w-5 h-5 animate-bounce-soft" />}
+          {profile.allowDirectCall && profile.contactPhone && (
+            <a
+              href={`tel:${profile.contactPhone}`}
+              className="block"
             >
-              {profile.isLost ? `โทรแจ้งเจ้าของด่วน (${profile.contactPhone})` : `${t('public.callOwner')} (${profile.contactPhone})`}
-            </Button>
-          </a>
+              <Button
+                variant="primary"
+                size="lg"
+                className={cn(
+                  'w-full py-4 text-base font-extrabold shadow-lg focus-visible:outline-none transition-all',
+                  profile.isLost
+                    ? 'bg-danger-600 hover:bg-danger-700 ring-4 ring-danger-200'
+                    : 'bg-success hover:bg-success-600 ring-2 ring-success-100'
+                )}
+                leftIcon={<PhoneCall className="w-5 h-5 animate-bounce-soft" />}
+              >
+                {profile.isLost
+                  ? locale === 'th'
+                    ? `โทรแจ้งเจ้าของด่วน (${profile.contactPhone})`
+                    : `Urgent Call Owner (${profile.contactPhone})`
+                  : `${t('public.callOwner')} (${profile.contactPhone})`}
+              </Button>
+            </a>
+          )}
 
-          <Button
-            variant="outline"
-            size="md"
-            className="w-full font-bold"
-            leftIcon={<MapPin className="w-4 h-4 text-primary" />}
-            onClick={() => setShowReportModal(true)}
-          >
-            {t('public.reportFound')}
-          </Button>
+          {profile.allowFoundReport !== false && (
+            <Button
+              variant="outline"
+              size="md"
+              className="w-full font-bold"
+              leftIcon={<MapPin className="w-4 h-4 text-primary" />}
+              onClick={() => setShowReportModal(true)}
+            >
+              {t('public.reportFound')}
+            </Button>
+          )}
         </div>
 
         {/* Special Warnings & Health Notes */}

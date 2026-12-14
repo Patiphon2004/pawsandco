@@ -4,7 +4,7 @@ import { dataStore } from '@/lib/data-store';
 export const dynamic = 'force-dynamic';
 
 export async function GET(
-  request: Request,
+  _request: Request,
   { params }: { params: { qrId: string } }
 ) {
   try {
@@ -16,17 +16,37 @@ export async function GET(
       );
     }
 
-    // Return sanitized public profile — strictly exclude live GPS coordinates
-    return NextResponse.json({
-      success: true,
-      data: {
-        ...pet.publicProfile,
-        isLost: Boolean(pet.isLost),
-      },
-    });
-  } catch (error: any) {
+    const pp = pet.publicProfile;
+
+    // Return sanitized public profile: strictly strip internal petId and live GPS coordinates,
+    // and respect allowDirectCall privacy preference.
     return NextResponse.json(
-      { success: false, error: error.message || 'Server error' },
+      {
+        success: true,
+        data: {
+          id: pp.id,
+          qrCodeId: pp.qrCodeId,
+          displayName: pp.displayName,
+          species: pp.species,
+          breed: pp.breed,
+          photoUrl: pp.photoUrl,
+          secondaryPhotos: pp.secondaryPhotos ?? [],
+          contactPhone: pp.allowDirectCall ? pp.contactPhone : '',
+          contactEmail: pp.allowDirectCall ? pp.contactEmail : undefined,
+          allowDirectCall: pp.allowDirectCall,
+          allowFoundReport: pp.allowFoundReport,
+          specialNeeds: pp.specialNeeds,
+          rewardNote: pp.rewardNote,
+          customMessage: pp.customMessage,
+          isLost: Boolean(pet.isLost),
+        },
+      },
+      { headers: { 'Cache-Control': 'no-store, max-age=0' } }
+    );
+  } catch (error) {
+    console.error('[GET /api/pet/[qrId]]', error);
+    return NextResponse.json(
+      { success: false, error: 'Unable to load pet profile' },
       { status: 500 }
     );
   }

@@ -69,7 +69,7 @@ export const Sidebar = React.memo(function Sidebar() {
             <PawPrint className="w-5 h-5 fill-current" />
           </div>
           <span className="text-xl font-bold tracking-tight text-neutral-900">
-            Paw&amp;Co.
+            Paws&amp;Co.
           </span>
         </Link>
       </div>

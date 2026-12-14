@@ -5,6 +5,9 @@ import { cn } from '@/lib/utils';
 import { X, AlertTriangle } from 'lucide-react';
 import { Button } from './button';
 
+// Track open modal stack so nested dialogs handle Escape & body scroll lock cleanly
+const openDialogStack: string[] = [];
+
 export interface DialogProps {
   isOpen: boolean;
   onClose: () => void;
@@ -25,26 +28,38 @@ export function Dialog({
   size = 'md',
 }: DialogProps) {
   const overlayRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  const dialogId = useId();
   const titleId = useId();
   const descriptionId = useId();
 
   useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    openDialogStack.push(dialogId);
+    document.body.style.overflow = 'hidden';
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen) {
-        onClose();
+      if (e.key === 'Escape' && openDialogStack[openDialogStack.length - 1] === dialogId) {
+        e.stopPropagation();
+        onCloseRef.current();
       }
     };
-    if (isOpen) {
-      document.body.style.overflow = 'hidden';
-      window.addEventListener('keydown', handleKeyDown);
-    } else {
-      document.body.style.overflow = '';
-    }
+
+    window.addEventListener('keydown', handleKeyDown);
     return () => {
-      document.body.style.overflow = '';
+      const idx = openDialogStack.lastIndexOf(dialogId);
+      if (idx >= 0) openDialogStack.splice(idx, 1);
+      if (openDialogStack.length === 0) {
+        document.body.style.overflow = '';
+      }
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, dialogId]);
 
   if (!isOpen) return null;
 
