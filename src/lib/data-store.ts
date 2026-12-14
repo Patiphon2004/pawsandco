@@ -1,6 +1,7 @@
 import 'server-only';
 import { demoStore } from '@/lib/demo-store';
 import { isPostgresConfigured } from '@/lib/prisma';
+import { getTelemetryStorageStatus } from '@/lib/telemetry-repository';
 import {
   dbAddAlert,
   dbAddUser,
@@ -16,10 +17,13 @@ import {
   dbGetPetByDeviceId,
   dbGetPetById,
   dbGetPetByQrId,
+  dbGetPetForTelemetry,
   dbGetPets,
   dbGetSafeZonesByPetId,
+  dbGetUserByEmail,
   dbGetUserById,
   dbGetUsers,
+  dbGetUserWithAuthByEmail,
   dbMarkAllAlertsAsRead,
   dbPing,
   dbRecordLocation,
@@ -27,6 +31,8 @@ import {
   dbUpdatePet,
   dbUpdateUser,
   dbUpsertIndoorAnchor,
+  type TelemetryPet,
+  type UserAuthRecord,
 } from '@/lib/prisma-repository';
 import type {
   Alert,
@@ -41,8 +47,8 @@ import type {
 
 /**
  * Unified async data access layer:
- * - Uses PostgreSQL via Prisma ORM whenever a real DATABASE_URL is configured (Cloud / Vercel / Docker Postgres).
- * - Falls back seamlessly to local file-backed DemoStore (.runtime/*.json + .jsonl) for offline local development.
+ * - Uses PostgreSQL via Prisma ORM whenever a real DATABASE_URL is configured.
+ * - Falls back seamlessly to local file-backed DemoStore (.runtime/*.json + .jsonl) for offline local dev.
  */
 export const dataStore = {
   isPostgres: () => isPostgresConfigured(),
@@ -55,10 +61,7 @@ export const dataStore = {
         persistent: ok,
       };
     }
-    return {
-      status: 'local_jsonl' as const,
-      persistent: true,
-    };
+    return getTelemetryStorageStatus();
   },
 
   // --- Users ---
@@ -68,8 +71,16 @@ export const dataStore = {
   async getUserById(id: string): Promise<User | undefined> {
     return isPostgresConfigured() ? dbGetUserById(id) : demoStore.getUserById(id);
   },
-  async addUser(user: User): Promise<User> {
-    return isPostgresConfigured() ? dbAddUser(user) : demoStore.addUser(user);
+  async getUserByEmail(email: string): Promise<User | undefined> {
+    return isPostgresConfigured() ? dbGetUserByEmail(email) : demoStore.getUserByEmail(email);
+  },
+  async getUserWithAuthByEmail(email: string): Promise<UserAuthRecord | undefined> {
+    return isPostgresConfigured()
+      ? dbGetUserWithAuthByEmail(email)
+      : demoStore.getUserWithAuthByEmail(email);
+  },
+  async addUser(user: User, passwordHash?: string): Promise<User> {
+    return isPostgresConfigured() ? dbAddUser(user, passwordHash) : demoStore.addUser(user, passwordHash);
   },
   async updateUser(id: string, updates: Partial<User>): Promise<User | null> {
     return isPostgresConfigured() ? dbUpdateUser(id, updates) : demoStore.updateUser(id, updates);
@@ -87,6 +98,9 @@ export const dataStore = {
   },
   async getPetByDeviceId(deviceId: string): Promise<Pet | undefined> {
     return isPostgresConfigured() ? dbGetPetByDeviceId(deviceId) : demoStore.getPetByDeviceId(deviceId);
+  },
+  async getPetForTelemetry(deviceId: string): Promise<TelemetryPet | undefined> {
+    return isPostgresConfigured() ? dbGetPetForTelemetry(deviceId) : demoStore.getPetForTelemetry(deviceId);
   },
   async createPet(
     petData: Omit<Pet, 'id' | 'createdAt' | 'updatedAt' | 'qrCodeId' | 'photos' | 'safeZones' | 'vaccinations'> & {
@@ -114,8 +128,13 @@ export const dataStore = {
   },
 
   // --- Locations ---
-  async getLocationsByPetId(petId: string): Promise<LocationHistory[]> {
-    return isPostgresConfigured() ? dbGetLocationsByPetId(petId) : demoStore.getLocationsByPetId(petId);
+  async getLocationsByPetId(
+    petId: string,
+    options?: { limit?: number; from?: string; to?: string }
+  ): Promise<LocationHistory[]> {
+    return isPostgresConfigured()
+      ? dbGetLocationsByPetId(petId, options)
+      : demoStore.getLocationsByPetId(petId, options);
   },
   async getLocationByMessageId(deviceId: string, messageId: string): Promise<LocationHistory | undefined> {
     return isPostgresConfigured()

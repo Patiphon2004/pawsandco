@@ -2,6 +2,8 @@
 
 import React, { useState, useEffect } from 'react';
 import { DEMO_DEVICES, resolveDeviceFromQrCode } from '@/data/demo-devices';
+import { api } from '@/lib/api-client';
+import type { Device } from '@/types';
 import { usePets } from '@/hooks/use-pets';
 import { useToast } from '@/contexts/toast-context';
 import { Badge } from '@/components/ui/badge';
@@ -144,7 +146,7 @@ export default function HardwarePage() {
   const { showToast } = useToast();
   const { pets, updatePet, refreshPets } = usePets();
 
-  const [devices] = useState(DEMO_DEVICES);
+  const [devices, setDevices] = useState<Device[]>(DEMO_DEVICES);
   const [showPairModal, setShowPairModal] = useState(false);
   const [showQrScanner, setShowQrScanner] = useState(false);
   const [collarCodeInput, setCollarCodeInput] = useState('');
@@ -152,13 +154,24 @@ export default function HardwarePage() {
   const [isPairing, setIsPairing] = useState(false);
 
   useEffect(() => {
+    const controller = new AbortController();
+    const loadDevices = async () => {
+      const res = await api.getDevices(controller.signal);
+      if (!controller.signal.aborted && res.success && Array.isArray(res.data) && res.data.length > 0) {
+        setDevices(res.data as Device[]);
+      }
+    };
+    void loadDevices();
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
     if (!selectedPetId && pets.length > 0) {
       setSelectedPetId(pets[0].id);
     }
   }, [pets, selectedPetId]);
 
-  // Night light toggle state per collar
-  const [activeLights, setActiveLights] = useState<Record<string, boolean>>({});
+  const [activeLights] = useState<Record<string, boolean>>({});
 
   // Accordion open states
   const [openCollars, setOpenCollars] = useState<Record<string, boolean>>({
@@ -217,12 +230,23 @@ export default function HardwarePage() {
     });
   };
 
-  const handleRestartCollar = async (petName: string, isOnline: boolean) => {
+  const handleRestartCollar = async (petName: string, _prevOnline: boolean) => {
     await refreshPets();
+    const res = await api.getDevices();
+    let latestOnline = _prevOnline;
+    if (res.success && Array.isArray(res.data)) {
+      const nextDevices = res.data as Device[];
+      setDevices(nextDevices);
+      const matched = pets.find((p) => p.name === petName);
+      const freshDev = matched?.deviceId
+        ? nextDevices.find((d) => d.id === matched.deviceId)
+        : undefined;
+      if (freshDev) latestOnline = Boolean(freshDev.isOnline);
+    }
     showToast({
-      type: isOnline ? 'success' : 'warning',
+      type: latestOnline ? 'success' : 'warning',
       title: 'รีเฟรชข้อมูลสถานะแล้ว',
-      message: isOnline
+      message: latestOnline
         ? `ดึงสถานะล่าสุดของปลอกคอ ${petName} จากเซิร์ฟเวอร์เรียบร้อยแล้ว`
         : `รีเฟรชแล้ว — ปลอกคอของ ${petName} ยังออฟไลน์อยู่ กรุณาตรวจสอบ Wi-Fi/ซิม หรือไฟเลี้ยงบอร์ด`,
     });
@@ -258,7 +282,7 @@ export default function HardwarePage() {
 
     setIsPairing(true);
     try {
-      const res = await updatePet(selectedPetId, { deviceId: matchedDevice.id });
+      const res = await updatePet(selectedPetId, { deviceId: matchedDevice.id }, { silent: true });
       if (res.success) {
         setShowPairModal(false);
         setCollarCodeInput('');
@@ -317,8 +341,8 @@ export default function HardwarePage() {
 
         {/* Stack of clean white accordion cards matching Image 2 */}
         <div className="space-y-3">
-          {devices.map((dev, idx) => {
-            const pet = pets.find((p) => p.deviceId === dev.id) || pets[idx] || pets[0];
+          {devices.map((dev) => {
+            const pet = pets.find((p) => p.deviceId === dev.id);
             const liveDev = pet?.device || dev;
             const activeZoneName = pet?.safeZones?.find((z) => z.isActive)?.name || 'ยังไม่กำหนดพื้นที่';
             const isOpen = Boolean(openCollars[dev.id]);

@@ -1,9 +1,12 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { useAuth } from '@/contexts/auth-context';
 import { useLanguage } from '@/contexts/language-context';
 import { useToast } from '@/contexts/toast-context';
+import { api } from '@/lib/api-client';
+import type { Device, Pet, User } from '@/types';
 import { DEMO_USERS } from '@/data/demo-users';
 import { DEMO_PETS } from '@/data/demo-pets';
 import { DEMO_DEVICES } from '@/data/demo-devices';
@@ -46,7 +49,8 @@ import { cn, formatDate } from '@/lib/utils';
 type AdminTab = 'academic' | 'tasks' | 'health' | 'tools' | 'directory';
 
 export default function AdminPage() {
-  const { user } = useAuth();
+  const router = useRouter();
+  const { user, isLoading: authLoading } = useAuth();
   const { t, locale } = useLanguage();
   const { showToast } = useToast();
 
@@ -55,6 +59,11 @@ export default function AdminPage() {
   const [phaseFilter, setPhaseFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [liveOverview, setLiveOverview] = useState<{
+    users: User[];
+    pets: Pet[];
+    devices: Device[];
+  } | null>(null);
 
   // IoT Simulator State
   const [simDevice, setSimDevice] = useState('dev_lilygo_01');
@@ -65,10 +74,37 @@ export default function AdminPage() {
   const [isSimulating, setIsSimulating] = useState(false);
   const [simulatorResponse, setSimulatorResponse] = useState<any>(null);
 
-  const totalUsers = DEMO_USERS.length;
-  const totalPets = DEMO_PETS.length;
-  const totalDevices = DEMO_DEVICES.length;
-  const activeDevices = DEMO_DEVICES.filter((d) => d.isOnline).length;
+  // Client-side RBAC guard (mirrors middleware.ts)
+  useEffect(() => {
+    if (!authLoading && user && user.role !== 'ADMIN') {
+      router.replace('/dashboard');
+    }
+  }, [authLoading, user, router]);
+
+  // Fetch real live system stats for Admin overview
+  useEffect(() => {
+    if (!user || user.role !== 'ADMIN') return;
+    const controller = new AbortController();
+    const loadOverview = async () => {
+      const res = await api.getAdminOverview(controller.signal);
+      if (!controller.signal.aborted && res.success && res.data) {
+        setLiveOverview({
+          users: res.data.users || [],
+          pets: res.data.pets || [],
+          devices: res.data.devices || [],
+        });
+      }
+    };
+    void loadOverview();
+    return () => controller.abort();
+  }, [user]);
+
+  const totalUsers = liveOverview ? liveOverview.users.length : DEMO_USERS.length;
+  const totalPets = liveOverview ? liveOverview.pets.length : DEMO_PETS.length;
+  const totalDevices = liveOverview ? liveOverview.devices.length : DEMO_DEVICES.length;
+  const activeDevices = liveOverview
+    ? liveOverview.devices.filter((d) => d.isOnline).length
+    : DEMO_DEVICES.filter((d) => d.isOnline).length;
 
   // Task calculation
   const completedTasks = tasks.filter((t) => t.status === 'COMPLETED').length;
@@ -133,31 +169,32 @@ export default function AdminPage() {
         gpsStatus: 'FIX_3D',
       };
 
-      const res = await fetch('/api/iot/location', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Device-Key':
-            simDevice === 'dev_lilygo_01'
-              ? 'paws-demo-device-key-change-me'
-              : 'paws-demo-device-key-2-change-me',
-        },
-        body: JSON.stringify(payload),
+      const res = await api.simulateAdminTelemetry({
+        mode: 'location',
+        deviceId: simDevice,
+        payload,
       });
 
-      const data = await res.json();
       setSimulatorResponse({
-        httpStatus: res.status,
+        httpStatus: res.success ? 200 : 400,
         timestamp: new Date().toLocaleTimeString(),
         request: payload,
-        response: data,
+        response: res,
       });
 
-      showToast({
-        type: 'success',
-        title: 'ยิง Telemetry สำเร็จ (HTTP 200 OK)',
-        message: `ส่งพิกัดดาวเทียม GNSS ของ ${simDevice} ไปยังเซิร์ฟเวอร์แล้ว`,
-      });
+      if (res.success) {
+        showToast({
+          type: 'success',
+          title: 'ยิง Telemetry สำเร็จ (HTTP 200 OK)',
+          message: `ส่งพิกัดดาวเทียม GNSS ของ ${simDevice} ไปยังเซิร์ฟเวอร์แล้ว`,
+        });
+      } else {
+        showToast({
+          type: 'error',
+          title: 'การส่งข้อมูลจำลองไม่สำเร็จ',
+          message: res.error || 'ตรวจสอบสิทธิ์แอดมินและค่า IOT_DEVICE_KEYS',
+        });
+      }
     } catch (err: any) {
       setSimulatorResponse({
         httpStatus: 500,
@@ -188,31 +225,32 @@ export default function AdminPage() {
         gpsStatus: 'SEARCHING',
       };
 
-      const res = await fetch('/api/iot/heartbeat', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Device-Key':
-            simDevice === 'dev_lilygo_01'
-              ? 'paws-demo-device-key-change-me'
-              : 'paws-demo-device-key-2-change-me',
-        },
-        body: JSON.stringify(payload),
+      const res = await api.simulateAdminTelemetry({
+        mode: 'heartbeat',
+        deviceId: simDevice,
+        payload,
       });
 
-      const data = await res.json();
       setSimulatorResponse({
-        httpStatus: res.status,
+        httpStatus: res.success ? 200 : 400,
         timestamp: new Date().toLocaleTimeString(),
         request: payload,
-        response: data,
+        response: res,
       });
 
-      showToast({
-        type: 'info',
-        title: 'Heartbeat สำเร็จ (Online Keep-Alive)',
-        message: `อัปเดตสถานะบอร์ด ${simDevice} ถึงแม้ยังไม่พบสัญญาณดาวเทียม`,
-      });
+      if (res.success) {
+        showToast({
+          type: 'info',
+          title: 'Heartbeat สำเร็จ (Online Keep-Alive)',
+          message: `อัปเดตสถานะบอร์ด ${simDevice} ถึงแม้ยังไม่พบสัญญาณดาวเทียม`,
+        });
+      } else {
+        showToast({
+          type: 'error',
+          title: 'การส่ง Heartbeat ไม่สำเร็จ',
+          message: res.error || 'ตรวจสอบสิทธิ์แอดมินและค่า IOT_DEVICE_KEYS',
+        });
+      }
     } catch (err: any) {
       setSimulatorResponse({
         httpStatus: 500,
@@ -222,6 +260,10 @@ export default function AdminPage() {
       setIsSimulating(false);
     }
   };
+
+  if (!authLoading && user && user.role !== 'ADMIN') {
+    return null;
+  }
 
   return (
     <div className="space-y-6 pb-12">
@@ -477,7 +519,7 @@ export default function AdminPage() {
                       <img
                         src={member.avatarUrl}
                         alt={member.name}
-                        className="w-13 h-13 rounded-2xl object-cover border-2 border-primary-100 shadow-sm"
+                        className="w-[52px] h-[52px] rounded-2xl object-cover border-2 border-primary-100 shadow-sm"
                       />
                       <div>
                         <h4 className="font-bold text-surface-900 text-sm sm:text-base leading-tight">
@@ -1090,7 +1132,7 @@ export default function AdminPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-surface-100">
-                  {DEMO_PETS.map((p) => {
+                  {(liveOverview ? liveOverview.pets : DEMO_PETS).map((p) => {
                     const isOnline = Boolean(p.device?.isOnline);
                     return (
                       <tr key={p.id} className="hover:bg-surface-50/50">

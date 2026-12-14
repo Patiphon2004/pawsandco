@@ -1,36 +1,58 @@
-import { NextResponse } from 'next/server';
 import { dataStore } from '@/lib/data-store';
+import { privateJson, requireAuth } from '@/lib/server-auth';
+import { updateUserApiSchema } from '@/schemas/user.schema';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
-    const users = await dataStore.getUsers();
-    const user = users[0];
-    return NextResponse.json({
+    const auth = await requireAuth();
+    if (!auth.ok) return auth.response;
+
+    return privateJson({
       success: true,
-      data: user,
+      data: auth.session.user,
     });
-  } catch (error: any) {
-    return NextResponse.json(
-      { success: false, error: error.message || 'Server error' },
-      { status: 500 }
-    );
+  } catch (error) {
+    console.error('[GET /api/user]', error);
+    return privateJson({ success: false, error: 'ไม่สามารถโหลดข้อมูลผู้ใช้ได้' }, 500);
   }
 }
 
 export async function PUT(request: Request) {
   try {
-    const body = await request.json();
-    const updated = await dataStore.updateUser('usr_demo_01', body);
-    return NextResponse.json({
+    const auth = await requireAuth();
+    if (!auth.ok) return auth.response;
+
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return privateJson({ success: false, error: 'ข้อมูล JSON ไม่ถูกต้อง' }, 400);
+    }
+
+    const parsed = updateUserApiSchema.safeParse(body);
+    if (!parsed.success) {
+      return privateJson(
+        {
+          success: false,
+          error: parsed.error.issues[0]?.message || 'ข้อมูลโปรไฟล์ไม่ถูกต้อง',
+        },
+        422
+      );
+    }
+
+    const updated = await dataStore.updateUser(auth.session.userId, parsed.data);
+    if (!updated) {
+      return privateJson({ success: false, error: 'User not found' }, 404);
+    }
+
+    return privateJson({
       success: true,
       data: updated,
     });
-  } catch (error: any) {
-    return NextResponse.json(
-      { success: false, error: error.message || 'Server error' },
-      { status: 500 }
-    );
+  } catch (error) {
+    console.error('[PUT /api/user]', error);
+    return privateJson({ success: false, error: 'ไม่สามารถบันทึกโปรไฟล์ได้' }, 500);
   }
 }

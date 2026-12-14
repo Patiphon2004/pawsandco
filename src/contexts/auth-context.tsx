@@ -2,14 +2,18 @@
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { User } from '@/types';
-import { DEMO_USERS } from '@/data/demo-users';
 import { api } from '@/lib/api-client';
+import { clearLocationsCache } from '@/hooks/use-locations';
 
 interface AuthContextType {
   user: User | null;
   isLoading: boolean;
   isAuthenticated: boolean;
-  login: (identifier: string, pass: string) => Promise<{ success: boolean; error?: string }>;
+  login: (
+    identifier: string,
+    pass: string,
+    rememberMe?: boolean
+  ) => Promise<{ success: boolean; error?: string }>;
   register: (data: {
     displayName: string;
     username?: string;
@@ -18,25 +22,24 @@ interface AuthContextType {
     phoneNumber?: string;
   }) => Promise<{ success: boolean; error?: string }>;
   logout: () => Promise<void>;
-  loginAsDemoAccount: (type?: 'user' | 'admin') => Promise<void>;
+  loginAsDemoAccount: (type?: 'user' | 'admin') => Promise<{ success: boolean; error?: string }>;
   updateProfile: (updates: Partial<User>) => Promise<{ success: boolean; error?: string }>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-function safeSetStoredUser(user: User) {
-  try {
-    localStorage.setItem('paws_user', JSON.stringify(user));
-  } catch {
-    // Ignore storage quota or private-mode errors
+function sanitizeAvatar(user: User): User {
+  if (!user.avatarUrl || user.avatarUrl.includes('1535713875002')) {
+    return { ...user, avatarUrl: '/images/default-avatar.svg' };
   }
+  return user;
 }
 
 function safeRemoveStoredUser() {
   try {
     localStorage.removeItem('paws_user');
   } catch {
-    // Ignore private-mode errors
+    // Ignore storage errors
   }
 }
 
@@ -45,114 +48,125 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
   useEffect(() => {
-    // Initial session load
+    const controller = new AbortController();
+
     const checkSession = async () => {
       try {
-        const storedUser = localStorage.getItem('paws_user');
-        if (storedUser) {
-          const parsed: User = JSON.parse(storedUser);
-          if (!parsed.avatarUrl || parsed.avatarUrl.includes('1535713875002')) {
-            parsed.avatarUrl = '/images/default-avatar.svg';
-            safeSetStoredUser(parsed);
-          }
-          setUser(parsed);
+        // Hydrate strictly from the real HTTP-only cookie session on the server
+        const res = await api.getMe(controller.signal);
+        if (controller.signal.aborted) return;
+
+        if (res.success && res.data?.user) {
+          setUser(sanitizeAvatar(res.data.user));
         } else {
-          // Default to demo user for smooth testing experience
-          const defaultDemo = DEMO_USERS[0];
-          setUser(defaultDemo);
-          safeSetStoredUser(defaultDemo);
+          setUser(null);
+          safeRemoveStoredUser();
         }
       } catch {
-        setUser(DEMO_USERS[0]);
+        if (!controller.signal.aborted) {
+          setUser(null);
+        }
       } finally {
-        setIsLoading(false);
+        if (!controller.signal.aborted) {
+          setIsLoading(false);
+        }
       }
     };
 
-    checkSession();
+    void checkSession();
+    return () => controller.abort();
   }, []);
 
-  const login = useCallback(async (identifier: string, pass: string): Promise<{ success: boolean; error?: string }> => {
-    setIsLoading(true);
-    try {
-      const res = await api.login({ identifier, email: identifier, password: pass });
-      if (res.success && res.data?.user) {
-        setUser(res.data.user);
-        safeSetStoredUser(res.data.user);
-        return { success: true };
+  const login = useCallback(
+    async (
+      identifier: string,
+      pass: string,
+      rememberMe = false
+    ): Promise<{ success: boolean; error?: string }> => {
+      setIsLoading(true);
+      try {
+        const res = await api.login({ identifier, email: identifier, password: pass, rememberMe });
+        if (res.success && res.data?.user) {
+          clearLocationsCache();
+          setUser(sanitizeAvatar(res.data.user));
+          return { success: true };
+        }
+        return { success: false, error: res.error || 'เข้าสู่ระบบไม่สำเร็จ (Login failed)' };
+      } catch (err: any) {
+        return { success: false, error: err.message || 'เกิดข้อผิดพลาดในการเชื่อมต่อ' };
+      } finally {
+        setIsLoading(false);
       }
-      return { success: false, error: res.error || 'เข้าสู่ระบบไม่สำเร็จ (Login failed)' };
-    } catch (err: any) {
-      return { success: false, error: err.message || 'เกิดข้อผิดพลาดในการเชื่อมต่อ' };
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
+    },
+    []
+  );
 
-  const register = useCallback(async (data: {
-    displayName: string;
-    username?: string;
-    email?: string;
-    password: string;
-    phoneNumber?: string;
-  }): Promise<{ success: boolean; error?: string }> => {
-    setIsLoading(true);
-    try {
-      const res = await api.signup(data);
-      if (res.success && res.data?.user) {
-        setUser(res.data.user);
-        safeSetStoredUser(res.data.user);
-        return { success: true };
+  const register = useCallback(
+    async (data: {
+      displayName: string;
+      username?: string;
+      email?: string;
+      password: string;
+      phoneNumber?: string;
+    }): Promise<{ success: boolean; error?: string }> => {
+      setIsLoading(true);
+      try {
+        const res = await api.signup(data);
+        if (res.success && res.data?.user) {
+          clearLocationsCache();
+          setUser(sanitizeAvatar(res.data.user));
+          return { success: true };
+        }
+        return { success: false, error: res.error || 'ลงทะเบียนไม่สำเร็จ (Registration failed)' };
+      } catch (err: any) {
+        return { success: false, error: err.message || 'เกิดข้อผิดพลาดในการเชื่อมต่อ' };
+      } finally {
+        setIsLoading(false);
       }
-      return { success: false, error: res.error || 'ลงทะเบียนไม่สำเร็จ (Registration failed)' };
-    } catch (err: any) {
-      return { success: false, error: err.message || 'เกิดข้อผิดพลาดในการเชื่อมต่อ' };
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
+    },
+    []
+  );
 
   const logout = useCallback(async () => {
     setIsLoading(true);
     try {
       await api.logout();
     } finally {
+      clearLocationsCache();
       setUser(null);
       safeRemoveStoredUser();
       setIsLoading(false);
       if (typeof window !== 'undefined') {
-        window.location.href = '/';
+        window.location.href = '/auth';
       }
     }
   }, []);
 
-  const loginAsDemoAccount = useCallback(async (type: 'user' | 'admin' = 'user') => {
-    const targetUser = type === 'admin' ? DEMO_USERS[1] : DEMO_USERS[0];
-    setUser(targetUser);
-    safeSetStoredUser(targetUser);
-  }, []);
+  const loginAsDemoAccount = useCallback(
+    async (type: 'user' | 'admin' = 'user'): Promise<{ success: boolean; error?: string }> => {
+      const credentials =
+        type === 'admin'
+          ? { identifier: 'admin@pawsandco.com', pass: 'admin1234' }
+          : { identifier: 'demo@pawsandco.com', pass: 'demo1234' };
+      return login(credentials.identifier, credentials.pass, true);
+    },
+    [login]
+  );
 
   const updateProfile = useCallback(
     async (updates: Partial<User>): Promise<{ success: boolean; error?: string }> => {
       try {
         const res = await api.updateUser(updates);
-        const mergedUser: User | null = user
-          ? {
-              ...user,
-              ...(res.success && res.data ? res.data : updates),
-              updatedAt: new Date().toISOString(),
-            }
-          : null;
-        if (mergedUser) {
-          setUser(mergedUser);
-          safeSetStoredUser(mergedUser);
+        if (!res.success || !res.data) {
+          return { success: false, error: res.error || 'อัปเดตโปรไฟล์ไม่สำเร็จ' };
         }
+        setUser(sanitizeAvatar(res.data));
         return { success: true };
       } catch (err: any) {
         return { success: false, error: err?.message || 'อัปเดตโปรไฟล์ไม่สำเร็จ' };
       }
     },
-    [user]
+    []
   );
 
   const contextValue = useMemo(
@@ -169,11 +183,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [user, isLoading, login, register, logout, loginAsDemoAccount, updateProfile]
   );
 
-  return (
-    <AuthContext.Provider value={contextValue}>
-      {children}
-    </AuthContext.Provider>
-  );
+  return <AuthContext.Provider value={contextValue}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth() {

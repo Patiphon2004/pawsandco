@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { PawPrint, User } from 'lucide-react';
 
@@ -22,6 +22,10 @@ export function Avatar({
   ...props
 }: AvatarProps) {
   const [hasError, setHasError] = useState(false);
+
+  useEffect(() => {
+    setHasError(false);
+  }, [src]);
 
   const sizes = {
     sm: 'w-8 h-8 text-xs',

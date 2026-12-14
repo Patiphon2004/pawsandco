@@ -19,24 +19,34 @@ export function QrBoxScannerDialog({
 }: QrBoxScannerDialogProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const rafRef = useRef<number | null>(null);
+  const timerRef = useRef<number | null>(null);
+  const onScannedRef = useRef(onScanned);
+  const onCloseRef = useRef(onClose);
 
   const [cameraState, setCameraState] = useState<'starting' | 'active' | 'unavailable'>('starting');
+  const [detectorSupported, setDetectorSupported] = useState<boolean>(true);
   const [manualCode, setManualCode] = useState('');
   const [showManual, setShowManual] = useState(false);
+
+  useEffect(() => {
+    onScannedRef.current = onScanned;
+    onCloseRef.current = onClose;
+  }, [onScanned, onClose]);
 
   useEffect(() => {
     if (!isOpen) return;
 
     let cancelled = false;
+    const hasBarcodeDetector = typeof window !== 'undefined' && Boolean((window as any).BarcodeDetector);
+    setDetectorSupported(hasBarcodeDetector);
     setCameraState('starting');
     setManualCode('');
-    setShowManual(false);
+    setShowManual(!hasBarcodeDetector);
 
     const stopCamera = () => {
-      if (rafRef.current !== null) {
-        cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
       }
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((track) => track.stop());
@@ -46,7 +56,10 @@ export function QrBoxScannerDialog({
 
     const startCamera = async () => {
       if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-        if (!cancelled) setCameraState('unavailable');
+        if (!cancelled) {
+          setCameraState('unavailable');
+          setShowManual(true);
+        }
         return;
       }
 
@@ -66,9 +79,12 @@ export function QrBoxScannerDialog({
           videoRef.current.srcObject = stream;
           await videoRef.current.play();
         }
+        if (cancelled) {
+          stopCamera();
+          return;
+        }
         setCameraState('active');
 
-        // Use native BarcodeDetector if available (Chrome / Edge / Android)
         const BarcodeDetectorCtor = (window as any).BarcodeDetector;
         if (BarcodeDetectorCtor) {
           const detector = new BarcodeDetectorCtor({ formats: ['qr_code'] });
@@ -77,22 +93,28 @@ export function QrBoxScannerDialog({
             try {
               if (videoRef.current.readyState >= 2) {
                 const barcodes = await detector.detect(videoRef.current);
+                if (cancelled) return;
                 if (barcodes.length > 0 && barcodes[0].rawValue) {
                   stopCamera();
-                  onScanned(String(barcodes[0].rawValue).trim());
-                  onClose();
+                  onScannedRef.current(String(barcodes[0].rawValue).trim());
+                  onCloseRef.current();
                   return;
                 }
               }
             } catch {
               // Ignore transient frame detection errors
             }
-            rafRef.current = requestAnimationFrame(scanLoop);
+            if (!cancelled) {
+              timerRef.current = window.setTimeout(scanLoop, 150);
+            }
           };
-          rafRef.current = requestAnimationFrame(scanLoop);
+          timerRef.current = window.setTimeout(scanLoop, 150);
         }
       } catch {
-        if (!cancelled) setCameraState('unavailable');
+        if (!cancelled) {
+          setCameraState('unavailable');
+          setShowManual(true);
+        }
       }
     };
 
@@ -102,19 +124,19 @@ export function QrBoxScannerDialog({
       cancelled = true;
       stopCamera();
     };
-  }, [isOpen, onScanned, onClose]);
+  }, [isOpen]);
 
   const handleConfirmManual = (e: React.FormEvent) => {
     e.preventDefault();
     const code = manualCode.trim().toUpperCase();
     if (!code) return;
-    onScanned(code);
-    onClose();
+    onScannedRef.current(code);
+    onCloseRef.current();
   };
 
   const handleQuickDemoScan = () => {
-    onScanned('PAWS-BOX-8842A');
-    onClose();
+    onScannedRef.current('PAWS-BOX-8842A');
+    onCloseRef.current();
   };
 
   return (
@@ -146,8 +168,10 @@ export function QrBoxScannerDialog({
                 <span className="absolute -bottom-0.5 -left-0.5 w-6 h-6 border-b-4 border-l-4 border-emerald-400 rounded-bl-xl" />
                 <span className="absolute -bottom-0.5 -right-0.5 w-6 h-6 border-b-4 border-r-4 border-emerald-400 rounded-br-xl" />
               </div>
-              <span className="mt-4 px-3 py-1 rounded-full bg-black/65 text-white text-xs font-semibold">
-                จัด QR Code ให้อยู่ในกรอบสีเขียว
+              <span className="mt-4 px-3 py-1 rounded-full bg-black/70 text-white text-xs font-semibold text-center max-w-[90%]">
+                {detectorSupported
+                  ? 'จัด QR Code ให้อยู่ในกรอบสีเขียว'
+                  : 'เบราว์เซอร์นี้ไม่รองรับการอ่าน QR อัตโนมัติ — กรุณากรอกรหัสข้างกล่องด้านล่าง'}
               </span>
             </div>
           )}
@@ -174,16 +198,29 @@ export function QrBoxScannerDialog({
 
         {/* Manual Box Code Option */}
         {showManual ? (
-          <form onSubmit={handleConfirmManual} className="flex gap-2">
-            <Input
-              placeholder="กรอกรหัสใต้ QR ที่กล่อง เช่น PAWS-BOX-8842A"
-              value={manualCode}
-              onChange={(e) => setManualCode(e.target.value)}
-            />
-            <Button type="submit" variant="primary" disabled={!manualCode.trim()}>
-              ยืนยัน
-            </Button>
-          </form>
+          <div className="space-y-2.5">
+            <form onSubmit={handleConfirmManual} className="flex gap-2">
+              <Input
+                placeholder="กรอกรหัสใต้ QR ที่กล่อง เช่น PAWS-BOX-8842A"
+                value={manualCode}
+                onChange={(e) => setManualCode(e.target.value)}
+              />
+              <Button type="submit" variant="primary" disabled={!manualCode.trim()}>
+                ยืนยัน
+              </Button>
+            </form>
+            <div className="flex justify-end">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                leftIcon={<CheckCircle2 className="w-4 h-4" />}
+                onClick={handleQuickDemoScan}
+              >
+                จับคู่กล่องตัวอย่าง (PAWS-BOX-8842A)
+              </Button>
+            </div>
+          </div>
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-2">
             <button

@@ -1,10 +1,11 @@
 import { dataStore } from '@/lib/data-store';
 import {
+  evaluateGeofenceSync,
   formatZodIssues,
-  evaluateGeofence,
   getDeviceConfig,
   IOT_PROTOCOL_VERSION,
   iotJson,
+  normalizeTelemetryTimestamp,
   verifyDeviceRequest,
 } from '@/lib/iot-api';
 import {
@@ -27,46 +28,61 @@ export async function POST(request: Request) {
   try {
     body = await request.json();
   } catch {
-    return iotJson({
-      success: false,
-      error: 'INVALID_JSON',
-      message: 'Request body must be valid JSON',
-    }, 400);
+    return iotJson(
+      {
+        success: false,
+        error: 'INVALID_JSON',
+        message: 'Request body must be valid JSON',
+      },
+      400
+    );
   }
 
   const parsed = iotLocationSchema.safeParse(body);
   if (!parsed.success) {
-    return iotJson({
-      success: false,
-      error: 'VALIDATION_ERROR',
-      issues: formatZodIssues(parsed.error.issues),
-    }, 422);
+    return iotJson(
+      {
+        success: false,
+        error: 'VALIDATION_ERROR',
+        issues: formatZodIssues(parsed.error.issues),
+      },
+      422
+    );
   }
 
   const input = parsed.data;
   const auth = verifyDeviceRequest(request, input.deviceId);
   if (!auth.ok) return auth.response;
 
-  const device = await dataStore.getDeviceById(input.deviceId);
+  const [device, pet] = await Promise.all([
+    dataStore.getDeviceById(input.deviceId),
+    dataStore.getPetForTelemetry(input.deviceId),
+  ]);
+
   if (!device) {
     return iotJson({ success: false, error: 'DEVICE_NOT_FOUND' }, 404);
   }
 
-  const pet = await dataStore.getPetByDeviceId(input.deviceId);
   if (!pet) {
-    return iotJson({
-      success: false,
-      error: 'DEVICE_NOT_PAIRED',
-      message: 'Pair this device with a pet before sending telemetry',
-    }, 409);
+    return iotJson(
+      {
+        success: false,
+        error: 'DEVICE_NOT_PAIRED',
+        message: 'Pair this device with a pet before sending telemetry',
+      },
+      409
+    );
   }
 
   if (input.petId && input.petId !== pet.id) {
-    return iotJson({
-      success: false,
-      error: 'PAIRING_MISMATCH',
-      message: 'The supplied petId is not paired with this device',
-    }, 403);
+    return iotJson(
+      {
+        success: false,
+        error: 'PAIRING_MISMATCH',
+        message: 'The supplied petId is not paired with this device',
+      },
+      403
+    );
   }
 
   if (input.messageId) {
@@ -80,18 +96,17 @@ export async function POST(request: Request) {
           telemetryId: existing.id,
           serverTime: new Date().toISOString(),
           protocolVersion: IOT_PROTOCOL_VERSION,
-          config: await getDeviceConfig(input.deviceId),
+          config: await getDeviceConfig(input.deviceId, { device, pet }),
         },
       });
     }
   }
 
   const serverTime = new Date().toISOString();
+  const effectiveTimestamp = normalizeTelemetryTimestamp(input.sentAt, serverTime);
   const batteryLevel = input.batteryLevel ?? device.batteryLevel;
   const signalStrength = input.signalStrength ?? device.signalStrength;
 
-  // Reject severe cold-start / indoor multipath GPS drift (>100m jumps)
-  // and automatically fall back to indoor BLE / Wi-Fi positioning when available.
   let finalLat = input.latitude;
   let finalLng = input.longitude;
   let finalAccuracy = input.accuracy;
@@ -101,7 +116,10 @@ export async function POST(request: Request) {
 
   const gpsCheck = isReliableGpsFix({
     locationSource: finalLocationSource,
+    latitude: input.latitude,
+    longitude: input.longitude,
     satellites: input.satellites,
+    hdop: input.hdop,
     altitude: input.altitude,
     accuracy: input.accuracy,
   });
@@ -127,11 +145,11 @@ export async function POST(request: Request) {
           anchorName: indoorFallback.label,
           anchorMac: indoorFallback.matchedMac ?? input.bluetooth?.anchorMac,
           rssi: indoorFallback.rssi ?? input.bluetooth?.rssi,
-          estimatedDistanceMeters: indoorFallback.estimatedDistanceMeters ?? input.bluetooth?.estimatedDistanceMeters,
+          estimatedDistanceMeters:
+            indoorFallback.estimatedDistanceMeters ?? input.bluetooth?.estimatedDistanceMeters,
         };
       }
     } else {
-      // Keep device online via telemetry update, but do not corrupt the map with a bad cold-start fix.
       const updatedDevice = await dataStore.updateDevice(input.deviceId, {
         batteryLevel,
         batteryVoltage: input.batteryVoltage ?? device.batteryVoltage,
@@ -157,24 +175,24 @@ export async function POST(request: Request) {
           pairedPetId: pet.id,
           serverTime,
           protocolVersion: IOT_PROTOCOL_VERSION,
-          config: await getDeviceConfig(input.deviceId),
+          config: await getDeviceConfig(input.deviceId, { device: updatedDevice || device, pet }),
         },
       });
     }
   } else if (finalLocationSource === 'GPS' || finalLocationSource === 'GPS_BLE') {
-    // Auto-learn nearby BLE & Wi-Fi fingerprints whenever we receive a clean GPS fix
     await learnIndoorFingerprint({
       petId: pet.id,
       latitude: finalLat,
       longitude: finalLng,
       bluetooth: input.bluetooth,
       wifiAccessPoints: input.wifiAccessPoints,
+      preloadedZones: pet.safeZones,
     });
   }
 
-  const geofence = await evaluateGeofence(pet.id, finalLat, finalLng);
+  const geofence = evaluateGeofenceSync(pet.safeZones, finalLat, finalLng);
   const previousGeofence = pet.latestLocation
-    ? await evaluateGeofence(pet.id, pet.latestLocation.latitude, pet.latestLocation.longitude)
+    ? evaluateGeofenceSync(pet.safeZones, pet.latestLocation.latitude, pet.latestLocation.longitude)
     : null;
   const geofenceTransition: LocationEventType | null = previousGeofence
     ? previousGeofence.insideSafeZone && !geofence.insideSafeZone
@@ -183,9 +201,14 @@ export async function POST(request: Request) {
         ? 'ENTERED_ZONE'
         : null
     : null;
-  const eventType: LocationEventType = input.eventType
-    || geofenceTransition
-    || (batteryLevel <= 20 ? 'LOW_BATTERY' : (input.speed ?? 0) > 0.5 ? 'MOVING' : 'STOPPED');
+
+  // Never allow routine client eventType to mask server-computed geofence transitions
+  const eventType: LocationEventType =
+    input.eventType === 'SOS_TRIGGERED'
+      ? 'SOS_TRIGGERED'
+      : geofenceTransition ||
+        input.eventType ||
+        (batteryLevel <= 20 ? 'LOW_BATTERY' : (input.speed ?? 0) > 0.5 ? 'MOVING' : 'STOPPED');
 
   const recorded = await dataStore.recordLocation({
     petId: pet.id,
@@ -207,7 +230,7 @@ export async function POST(request: Request) {
     locationSource: finalLocationSource,
     bluetooth: finalBluetooth,
     note: finalNote,
-    timestamp: input.sentAt || serverTime,
+    timestamp: effectiveTimestamp,
     receivedAt: serverTime,
   });
 
@@ -229,42 +252,64 @@ export async function POST(request: Request) {
   }
 
   // Record real event-driven alerts
-  if (geofenceTransition === 'LEFT_ZONE') {
-    await dataStore.addAlert({
-      userId: pet.userId,
-      petId: pet.id,
-      petName: pet.name,
-      petAvatarUrl: pet.primaryPhotoUrl,
-      type: 'ZONE_EXIT',
-      title: `${pet.name} ออกนอกพื้นที่ปลอดภัยแล้ว!`,
-      message: `ตรวจพบพิกัดล่าสุดออกนอกเขตปลอดภัยที่ตั้งไว้ (${finalLat.toFixed(5)}, ${finalLng.toFixed(5)})`,
-      severity: 'CRITICAL',
-      location: { latitude: finalLat, longitude: finalLng },
-    });
-  } else if (geofenceTransition === 'ENTERED_ZONE') {
-    await dataStore.addAlert({
-      userId: pet.userId,
-      petId: pet.id,
-      petName: pet.name,
-      petAvatarUrl: pet.primaryPhotoUrl,
-      type: 'ZONE_ENTER',
-      title: `${pet.name} กลับเข้าพื้นที่ปลอดภัยแล้ว`,
-      message: `อยู่ในเขต "${geofence.matchedZones[0]?.name || 'Safe Zone'}" เรียบร้อยแล้ว`,
-      severity: 'INFO',
-      location: { latitude: finalLat, longitude: finalLng },
-    });
+  if (eventType === 'SOS_TRIGGERED') {
+    await dataStore.addAlert(
+      {
+        userId: pet.userId,
+        petId: pet.id,
+        petName: pet.name,
+        petAvatarUrl: pet.primaryPhotoUrl,
+        type: 'SOS',
+        title: `สัญญาณฉุกเฉิน SOS จากปลอกคอของ ${pet.name}!`,
+        message: `ตำแหน่งล่าสุด (${finalLat.toFixed(5)}, ${finalLng.toFixed(5)})`,
+        severity: 'CRITICAL',
+        location: { latitude: finalLat, longitude: finalLng },
+      },
+      2 * 60 * 1000
+    );
   }
-  if (batteryLevel <= 20) {
-    await dataStore.addAlert({
-      userId: pet.userId,
-      petId: pet.id,
-      petName: pet.name,
-      petAvatarUrl: pet.primaryPhotoUrl,
-      type: 'LOW_BATTERY',
-      title: `แบตเตอรี่ปลอกคอ ${pet.name} ต่ำ (${batteryLevel}%)`,
-      message: 'กรุณานำอุปกรณ์ปลอกคอไปชาร์จแบตเตอรี่',
-      severity: 'WARNING',
-    }, 30 * 60 * 1000);
+
+  if (pet.proAlerts) {
+    if (geofenceTransition === 'LEFT_ZONE') {
+      await dataStore.addAlert({
+        userId: pet.userId,
+        petId: pet.id,
+        petName: pet.name,
+        petAvatarUrl: pet.primaryPhotoUrl,
+        type: 'ZONE_EXIT',
+        title: `${pet.name} ออกนอกพื้นที่ปลอดภัยแล้ว!`,
+        message: `ตรวจพบพิกัดล่าสุดออกนอกเขตปลอดภัยที่ตั้งไว้ (${finalLat.toFixed(5)}, ${finalLng.toFixed(5)})`,
+        severity: 'CRITICAL',
+        location: { latitude: finalLat, longitude: finalLng },
+      });
+    } else if (geofenceTransition === 'ENTERED_ZONE') {
+      await dataStore.addAlert({
+        userId: pet.userId,
+        petId: pet.id,
+        petName: pet.name,
+        petAvatarUrl: pet.primaryPhotoUrl,
+        type: 'ZONE_ENTER',
+        title: `${pet.name} กลับเข้าพื้นที่ปลอดภัยแล้ว`,
+        message: `อยู่ในเขต "${geofence.matchedZones[0]?.name || 'Safe Zone'}" เรียบร้อยแล้ว`,
+        severity: 'INFO',
+        location: { latitude: finalLat, longitude: finalLng },
+      });
+    }
+    if (batteryLevel <= 20) {
+      await dataStore.addAlert(
+        {
+          userId: pet.userId,
+          petId: pet.id,
+          petName: pet.name,
+          petAvatarUrl: pet.primaryPhotoUrl,
+          type: 'LOW_BATTERY',
+          title: `แบตเตอรี่ปลอกคอ ${pet.name} ต่ำ (${batteryLevel}%)`,
+          message: 'กรุณานำอุปกรณ์ปลอกคอไปชาร์จแบตเตอรี่',
+          severity: 'WARNING',
+        },
+        30 * 60 * 1000
+      );
+    }
   }
 
   return iotJson({
@@ -280,7 +325,7 @@ export async function POST(request: Request) {
         ...geofence,
         transition: geofenceTransition,
       },
-      config: await getDeviceConfig(input.deviceId),
+      config: await getDeviceConfig(input.deviceId, { device: updatedDevice || device, pet }),
     },
   });
 }

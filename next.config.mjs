@@ -5,7 +5,7 @@ const nextConfig = {
   swcMinify: true,
   compress: true,
   experimental: {
-    optimizePackageImports: ['lucide-react', 'leaflet', 'date-fns', 'clsx', 'tailwind-merge'],
+    optimizePackageImports: ['lucide-react', 'leaflet', 'clsx', 'tailwind-merge'],
   },
   images: {
     formats: ['image/avif', 'image/webp'],
@@ -26,6 +26,15 @@ const nextConfig = {
   },
   async headers() {
     return [
+      {
+        source: '/(.*)',
+        headers: [
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'X-Frame-Options', value: 'DENY' },
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+          { key: 'Permissions-Policy', value: 'geolocation=(self), camera=(self), bluetooth=(self)' },
+        ],
+      },
       {
         source: '/:all*(svg|jpg|png|webp|avif|woff2)',
         headers: [

@@ -1,87 +1,59 @@
 import { SignJWT, jwtVerify } from 'jose';
-import { User } from '@/types';
-import { DEMO_USERS } from '@/data/demo-users';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'pawsandco-dev-secret-key-change-in-production-2026';
-const encodedKey = new TextEncoder().encode(JWT_SECRET);
+export const AUTH_COOKIE_NAME = 'paws_auth_token';
+
+const DEV_FALLBACK_JWT_SECRET = 'pawsandco-local-dev-only-jwt-secret-key-2026';
+
+function getJwtSecretKey(): Uint8Array {
+  const configured = process.env.JWT_SECRET?.trim();
+  if (configured && configured.length >= 16) {
+    return new TextEncoder().encode(configured);
+  }
+
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('JWT_SECRET environment variable must be set (min 16 characters) in production.');
+  }
+
+  return new TextEncoder().encode(DEV_FALLBACK_JWT_SECRET);
+}
 
 export interface JWTPayload {
   userId: string;
   email: string;
   role: 'USER' | 'ADMIN';
   displayName: string;
-  [key: string]: any;
+  [key: string]: unknown;
 }
 
 /**
- * Sign a new JWT token using jose
+ * Sign a new JWT token using jose (Edge & Node compatible).
  */
 export async function signJWT(payload: JWTPayload, expiresIn = '7d'): Promise<string> {
   return await new SignJWT(payload)
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
     .setExpirationTime(expiresIn)
-    .sign(encodedKey);
+    .sign(getJwtSecretKey());
 }
 
 /**
- * Verify a JWT token
+ * Verify a JWT token (Edge & Node compatible).
  */
 export async function verifyJWT(token: string): Promise<JWTPayload | null> {
+  if (!token) return null;
   try {
-    const { payload } = await jwtVerify(token, encodedKey, {
+    const { payload } = await jwtVerify(token, getJwtSecretKey(), {
       algorithms: ['HS256'],
     });
+    if (
+      typeof payload.userId !== 'string' ||
+      typeof payload.email !== 'string' ||
+      (payload.role !== 'USER' && payload.role !== 'ADMIN')
+    ) {
+      return null;
+    }
     return payload as unknown as JWTPayload;
-  } catch (error) {
+  } catch {
     return null;
   }
-}
-
-/**
- * Verify mock credentials for Demo Mode
- */
-export function verifyDemoCredentials(
-  identifierOrEmail: string,
-  password: string
-): User | null {
-  const normalized = identifierOrEmail.trim().toLowerCase();
-
-  // Primary user check (Somchai)
-  if (
-    (normalized === 'somchai' ||
-      normalized === 'somchai@pawsandco.com' ||
-      normalized === 'demo@pawsandco.com' ||
-      normalized === 'user') &&
-    (password === 'paws1234' || password === 'demo1234')
-  ) {
-    return DEMO_USERS[0];
-  }
-
-  // Admin user check
-  if (
-    (normalized === 'admin' ||
-      normalized === 'admin@pawsandco.com') &&
-    (password === 'admin1234' || password === 'paws1234')
-  ) {
-    return DEMO_USERS[1];
-  }
-
-  // Allow any typed ID (min 3 chars) or email with 6+ char password as a user
-  if (normalized.length >= 3 && password.length >= 6) {
-    return {
-      id: `usr_${Date.now()}`,
-      email: normalized.includes('@') ? normalized : `${normalized}@pawsandco.com`,
-      displayName: normalized.split('@')[0],
-      role: 'USER',
-      avatarUrl: '/images/default-avatar.svg',
-      preferredLanguage: 'th',
-      emailNotifications: true,
-      smsNotifications: false,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-  }
-
-  return null;
 }

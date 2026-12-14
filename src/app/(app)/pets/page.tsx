@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { usePets } from '@/hooks/use-pets';
 import { useLanguage } from '@/contexts/language-context';
 import { Button } from '@/components/ui/button';
@@ -26,11 +27,12 @@ import {
   SlidersHorizontal,
   Wifi,
 } from 'lucide-react';
-import { formatTimeAgo, cn } from '@/lib/utils';
+import { formatTimeAgo, cn, calculateDistanceMeters, formatDistance } from '@/lib/utils';
 
 type StatusFilter = 'all' | 'online' | 'attention';
 
 export default function MyPetsPage() {
+  const router = useRouter();
   const { pets, isLoading, updatePet } = usePets();
   const { t, locale } = useLanguage();
   const [query, setQuery] = useState('');
@@ -120,7 +122,7 @@ export default function MyPetsPage() {
           title={t('pets.emptyTitle')}
           description={t('pets.emptyDesc')}
           actionLabel={t('pets.addPet')}
-          onAction={() => window.location.assign('/pets/new')}
+          onAction={() => router.push('/pets/new')}
         />
       )}
 
@@ -140,10 +142,29 @@ export default function MyPetsPage() {
             const isOnline = Boolean(pet.device?.isOnline);
             const battery = pet.device?.batteryLevel ?? pet.latestLocation?.batteryLevel ?? null;
             const lastSeenAt = pet.device?.lastSeenAt || pet.latestLocation?.receivedAt || pet.latestLocation?.timestamp;
-            const activeSafeZone = (pet.safeZones || []).find((z) => z.isActive);
+            const activeSafeZones = (pet.safeZones || []).filter((z) => z.isActive);
+            const activeSafeZone = activeSafeZones[0];
             const activeZone = activeSafeZone
               ? `${activeSafeZone.name} (${activeSafeZone.radius.toLocaleString()} ม.)`
               : 'ยังไม่กำหนดพื้นที่ปลอดภัย';
+            const zoneEval =
+              pet.latestLocation && activeSafeZones.length > 0
+                ? (() => {
+                    const ranked = activeSafeZones.map((zone) => {
+                      const dist = calculateDistanceMeters(
+                        pet.latestLocation!.latitude,
+                        pet.latestLocation!.longitude,
+                        zone.latitude,
+                        zone.longitude
+                      );
+                      return { zone, dist, inside: dist <= zone.radius };
+                    });
+                    const inside = ranked.find((r) => r.inside);
+                    if (inside) return inside;
+                    return ranked.sort((a, b) => a.dist - b.dist)[0];
+                  })()
+                : null;
+            const isOutsideZone = Boolean(zoneEval && !zoneEval.inside);
             const isLowBattery = battery !== null && battery <= 30;
 
             return (
@@ -334,6 +355,14 @@ export default function MyPetsPage() {
                       <span>ปลอกคอกำลังส่งพิกัดดาวเทียมทุก 10 วินาทีเพื่อช่วยให้คุณตามหาน้องหมาได้เร็วที่สุด</span>
                     </div>
                   </div>
+                ) : isOutsideZone && zoneEval ? (
+                  <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 flex items-start gap-2.5 text-xs text-rose-900 leading-relaxed">
+                    <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-bold">อยู่นอกเขตปลอดภัย ({zoneEval.zone.name}): </span>
+                      <span>ห่างจากจุดศูนย์กลาง {formatDistance(zoneEval.dist)} (เกินรัศมี {zoneEval.zone.radius.toLocaleString()} ม.)</span>
+                    </div>
+                  </div>
                 ) : isLowBattery ? (
                   <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 flex items-start gap-2.5 text-xs text-amber-900 leading-relaxed">
                     <Battery className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />
@@ -342,12 +371,24 @@ export default function MyPetsPage() {
                       <span>แนะนำให้นำปลอกคอของ {pet.name} มาเสียบชาร์จด้วยสาย USB Type-C</span>
                     </div>
                   </div>
-                ) : (
+                ) : zoneEval && zoneEval.inside ? (
                   <div className="p-3.5 rounded-2xl bg-emerald-50/80 border border-emerald-100 flex items-center gap-2.5 text-xs text-emerald-900 leading-relaxed">
                     <ShieldCheck className="w-4 h-4 text-emerald-600 flex-shrink-0" />
                     <div>
                       <span className="font-bold">ปลอดภัย: </span>
-                      <span>{pet.name} อยู่ในรั้วเขตปลอดภัย ({activeZone})</span>
+                      <span>{pet.name} อยู่ในรั้วเขตปลอดภัย ({zoneEval.zone.name} · {zoneEval.zone.radius.toLocaleString()} ม.)</span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-3.5 rounded-2xl bg-surface-50 border border-surface-200/80 flex items-center gap-2.5 text-xs text-surface-700 leading-relaxed">
+                    <ShieldCheck className="w-4 h-4 text-surface-500 flex-shrink-0" />
+                    <div>
+                      <span className="font-bold">สถานะพื้นที่: </span>
+                      <span>
+                        {activeSafeZones.length === 0
+                          ? `ยังไม่ได้กำหนดพื้นที่ปลอดภัยสำหรับ ${pet.name}`
+                          : `รอรับพิกัดจากปลอกคอ (${activeZone})`}
+                      </span>
                     </div>
                   </div>
                 )}

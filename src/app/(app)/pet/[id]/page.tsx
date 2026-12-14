@@ -116,7 +116,7 @@ export default function PetDetailsPage() {
     );
   }
 
-  const isOnline = pet.device?.isOnline ?? true;
+  const isOnline = Boolean(pet.device?.isOnline);
   const battery = pet.device?.batteryLevel ?? pet.latestLocation?.batteryLevel ?? 0;
   const signalStrength = pet.device?.signalStrength ?? pet.latestLocation?.signalStrength ?? 0;
   const signal = getSignalInfo(signalStrength);
@@ -349,8 +349,8 @@ export default function PetDetailsPage() {
 
             <div className="grid gap-4 p-5 sm:grid-cols-3 sm:p-6">
               <div className="rounded-2xl border border-surface-100 bg-surface-50 p-4"><div className="flex items-center justify-between gap-3"><span className="text-xs font-bold text-surface-500">Battery</span><Battery className="h-5 w-5 text-success-600" aria-hidden="true" /></div><p className="mt-3 text-2xl font-extrabold tabular-nums text-surface-950">{battery}%</p><div className="mt-3 h-1.5 overflow-hidden rounded-full bg-surface-200" role="progressbar" aria-label="ระดับแบตเตอรี่" aria-valuemin={0} aria-valuemax={100} aria-valuenow={battery}><div className={`h-full rounded-full ${battery > 60 ? 'bg-success-500' : battery > 25 ? 'bg-warning-500' : 'bg-danger-500'}`} style={{ width: `${Math.max(0, Math.min(100, battery))}%` }} /></div></div>
-              <div className="rounded-2xl border border-surface-100 bg-surface-50 p-4"><div className="flex items-center justify-between gap-3"><span className="text-xs font-bold text-surface-500">GPS</span><MapPinned className="h-5 w-5 text-primary-600" aria-hidden="true" /></div><p className="mt-3 text-2xl font-extrabold text-surface-950">{pet.device?.gpsStatus || 'FIX_3D'}</p><p className="mt-2 text-xs font-semibold text-success-700">พร้อมระบุตำแหน่ง</p></div>
-              <div className="rounded-2xl border border-surface-100 bg-surface-50 p-4"><div className="flex items-center justify-between gap-3"><span className="text-xs font-bold text-surface-500">Network</span><Wifi className={`h-5 w-5 ${signal.color}`} aria-hidden="true" /></div><p className="mt-3 text-2xl font-extrabold text-surface-950">{signal.label.split(' ')[0]}</p><p className="mt-2 text-xs font-semibold text-surface-500">{pet.device?.networkType || 'LTE CAT-M1'}</p></div>
+              <div className="rounded-2xl border border-surface-100 bg-surface-50 p-4"><div className="flex items-center justify-between gap-3"><span className="text-xs font-bold text-surface-500">GPS</span><MapPinned className="h-5 w-5 text-primary-600" aria-hidden="true" /></div><p className="mt-3 text-2xl font-extrabold text-surface-950">{pet.device?.gpsStatus || 'OFFLINE'}</p><p className="mt-2 text-xs font-semibold text-surface-500">{isOnline ? 'พร้อมระบุตำแหน่ง' : 'ยังไม่มีสัญญาณ'}</p></div>
+              <div className="rounded-2xl border border-surface-100 bg-surface-50 p-4"><div className="flex items-center justify-between gap-3"><span className="text-xs font-bold text-surface-500">Network</span><Wifi className={`h-5 w-5 ${signal.color}`} aria-hidden="true" /></div><p className="mt-3 text-2xl font-extrabold text-surface-950">{pet.device ? signal.label.split(' ')[0] : '-'}</p><p className="mt-2 text-xs font-semibold text-surface-500">{pet.device?.networkType || 'ยังไม่จับคู่'}</p></div>
             </div>
 
             <dl className="grid gap-x-6 gap-y-4 border-t border-surface-100 bg-surface-50/50 px-5 py-4 text-sm sm:grid-cols-2 sm:px-6 lg:grid-cols-4">

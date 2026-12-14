@@ -41,7 +41,14 @@ class ApiClient {
         };
       }
 
-      const json = await res.json();
+      const json = (await res.json()) as ApiResponse<T>;
+      if (!res.ok) {
+        return {
+          success: false,
+          error: json?.error || json?.message || `HTTP ${res.status}`,
+          data: json?.data,
+        };
+      }
       return json;
     } catch (err: any) {
       if (err?.name === 'AbortError') {
@@ -63,15 +70,15 @@ class ApiClient {
   }
 
   // Auth
-  public async login(body: { email?: string; identifier?: string; password: string }) {
-    return this.request<{ user: any; token: string }>('/api/auth/login', {
+  public async login(body: { email?: string; identifier?: string; password: string; rememberMe?: boolean }) {
+    return this.request<{ user: any }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify(body),
     });
   }
 
   public async signup(body: any) {
-    return this.request<{ user: any; token: string }>('/api/auth/signup', {
+    return this.request<{ user: any }>('/api/auth/signup', {
       method: 'POST',
       body: JSON.stringify(body),
     });
@@ -83,9 +90,10 @@ class ApiClient {
     });
   }
 
-  public async getMe() {
+  public async getMe(signal?: AbortSignal) {
     return this.request<{ user: any }>('/api/auth/me', {
       method: 'GET',
+      signal,
     });
   }
 
@@ -95,7 +103,7 @@ class ApiClient {
   }
 
   public async getPet(id: string, signal?: AbortSignal) {
-    return this.request<any>(`/api/pets/${id}`, { method: 'GET', signal });
+    return this.request<any>(`/api/pets/${encodeURIComponent(id)}`, { method: 'GET', signal });
   }
 
   public async createPet(body: any) {
@@ -106,14 +114,14 @@ class ApiClient {
   }
 
   public async updatePet(id: string, body: any) {
-    return this.request<any>(`/api/pets/${id}`, {
+    return this.request<any>(`/api/pets/${encodeURIComponent(id)}`, {
       method: 'PUT',
       body: JSON.stringify(body),
     });
   }
 
   public async deletePet(id: string) {
-    return this.request<any>(`/api/pets/${id}`, {
+    return this.request<any>(`/api/pets/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
   }
@@ -123,7 +131,24 @@ class ApiClient {
     if (from) params.set('from', from);
     if (to) params.set('to', to);
     const query = params.toString() ? `?${params.toString()}` : '';
-    return this.request<any[]>(`/api/pets/${id}/history${query}`, { method: 'GET', signal });
+    return this.request<any[]>(`/api/pets/${encodeURIComponent(id)}/history${query}`, {
+      method: 'GET',
+      signal,
+    });
+  }
+
+  // Devices
+  public async getDevices(signal?: AbortSignal) {
+    return this.request<any[]>('/api/devices', { method: 'GET', signal });
+  }
+
+  // Alerts
+  public async getAlerts(signal?: AbortSignal) {
+    return this.request<any[]>('/api/alerts', { method: 'GET', signal });
+  }
+
+  public async markAllAlertsRead() {
+    return this.request<{ markedRead: number }>('/api/alerts', { method: 'PATCH' });
   }
 
   // User
@@ -140,20 +165,37 @@ class ApiClient {
 
   // Public QR Profile
   public async getPublicPetProfile(qrId: string) {
-    return this.request<any>(`/api/pet/${qrId}`, { method: 'GET' });
+    return this.request<any>(`/api/pet/${encodeURIComponent(qrId)}`, { method: 'GET' });
   }
 
   public async submitFoundReport(qrId: string, body: any) {
-    return this.request<any>(`/api/pet/${qrId}/report`, {
+    return this.request<any>(`/api/pet/${encodeURIComponent(qrId)}/report`, {
       method: 'POST',
       body: JSON.stringify(body),
     });
   }
 
-  // IoT Telemetry
-  public async postLocation(body: any) {
+  // Admin
+  public async getAdminOverview(signal?: AbortSignal) {
+    return this.request<any>('/api/admin/overview', { method: 'GET', signal });
+  }
+
+  public async simulateAdminTelemetry(body: {
+    mode: 'location' | 'heartbeat';
+    deviceId: string;
+    payload: Record<string, unknown>;
+  }) {
+    return this.request<any>('/api/admin/simulate', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  }
+
+  // IoT Telemetry (explicit key required)
+  public async postLocation(body: any, deviceKey: string) {
     return this.request<any>('/api/iot/location', {
       method: 'POST',
+      headers: { 'X-Device-Key': deviceKey },
       body: JSON.stringify(body),
     });
   }

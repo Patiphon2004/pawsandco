@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Pet, SafeZone } from '@/types';
 import { Dialog } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -62,13 +62,27 @@ export function SafeZoneDialog({
 
   const defaultLat = pet?.latestLocation?.latitude ?? 13.7314;
   const defaultLng = pet?.latestLocation?.longitude ?? 100.559;
+  const hasRealLocation = Boolean(pet?.latestLocation);
+
+  // Only initialize form when dialog opens or target pet/zone changes (prevents 10s polling wipes)
+  const wasOpenRef = useRef(false);
+  const initKeyRef = useRef<string>('');
 
   useEffect(() => {
-    if (!pet || !isOpen) return;
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (!pet) return;
+    const initKey = `${pet.id}:${initialEditZoneId ?? ''}`;
+    if (wasOpenRef.current && initKeyRef.current === initKey) return;
+
+    wasOpenRef.current = true;
+    initKeyRef.current = initKey;
+
     const currentZones = pet.safeZones || [];
     setZones(currentZones);
 
-    // Pick explicitly requested zone, otherwise pick the active zone closest to the pet's current GPS position
     const sortedByProximity = [...currentZones].sort((a, b) => {
       if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
       const distA = calculateDistanceMeters(defaultLat, defaultLng, a.latitude, a.longitude);
@@ -334,7 +348,7 @@ export function SafeZoneDialog({
                   zone.latitude,
                   zone.longitude
                 );
-                const petInsideZone = zone.isActive && distToPet <= zone.radius;
+                const petInsideZone = hasRealLocation && zone.isActive && distToPet <= zone.radius;
                 return (
                   <div
                     key={zone.id}
