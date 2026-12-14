@@ -2,7 +2,17 @@ import 'server-only';
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs';
 import path from 'path';
-import type { Device, FoundPetReport, LocationHistory, Pet, SafeZone, User, Vaccination } from '@/types';
+import type {
+  Alert,
+  Device,
+  FoundPetReport,
+  IndoorAnchorFingerprint,
+  LocationHistory,
+  Pet,
+  SafeZone,
+  User,
+  Vaccination,
+} from '@/types';
 
 export interface PersistedAppState {
   version: number;
@@ -13,6 +23,8 @@ export interface PersistedAppState {
   safeZones: SafeZone[];
   vaccinations: Vaccination[];
   foundReports: FoundPetReport[];
+  indoorAnchors?: IndoorAnchorFingerprint[];
+  alerts?: Alert[];
 }
 
 function getTelemetryFilePath() {

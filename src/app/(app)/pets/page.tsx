@@ -40,8 +40,8 @@ export default function MyPetsPage() {
   const filteredPets = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
     return pets.filter((pet) => {
-      const battery = pet.device?.batteryLevel ?? pet.latestLocation?.batteryLevel ?? 80;
-      const isOnline = pet.device?.isOnline ?? true;
+      const battery = pet.device?.batteryLevel ?? pet.latestLocation?.batteryLevel ?? 0;
+      const isOnline = Boolean(pet.device?.isOnline);
       const matchesQuery =
         !normalizedQuery ||
         pet.name.toLowerCase().includes(normalizedQuery) ||
@@ -137,13 +137,14 @@ export default function MyPetsPage() {
       {!isLoading && filteredPets.length > 0 && (
         <section className="grid grid-cols-1 gap-6 xl:grid-cols-2" aria-live="polite">
           {filteredPets.map((pet) => {
-            const isOnline = pet.device?.isOnline ?? true;
-            const battery = pet.device?.batteryLevel ?? pet.latestLocation?.batteryLevel ?? 80;
+            const isOnline = Boolean(pet.device?.isOnline);
+            const battery = pet.device?.batteryLevel ?? pet.latestLocation?.batteryLevel ?? null;
+            const lastSeenAt = pet.device?.lastSeenAt || pet.latestLocation?.receivedAt || pet.latestLocation?.timestamp;
             const activeSafeZone = (pet.safeZones || []).find((z) => z.isActive);
             const activeZone = activeSafeZone
               ? `${activeSafeZone.name} (${activeSafeZone.radius.toLocaleString()} ม.)`
               : 'ยังไม่กำหนดพื้นที่ปลอดภัย';
-            const isLowBattery = battery <= 30;
+            const isLowBattery = battery !== null && battery <= 30;
 
             return (
               <Card
@@ -249,14 +250,31 @@ export default function MyPetsPage() {
                   {/* Battery */}
                   <div className="p-3 rounded-2xl bg-surface-50 border border-surface-100 flex flex-col justify-between">
                     <span className="text-[11px] font-semibold text-surface-400 block flex items-center gap-1">
-                      <Battery className={cn('w-3.5 h-3.5', battery > 30 ? 'text-emerald-500' : 'text-amber-500')} />
+                      <Battery
+                        className={cn(
+                          'w-3.5 h-3.5',
+                          battery === null
+                            ? 'text-surface-400'
+                            : battery > 30
+                              ? 'text-emerald-500'
+                              : 'text-amber-500'
+                        )}
+                      />
                       แบตเตอรี่
                     </span>
                     <span className="text-sm font-bold text-surface-900 mt-1 block">
-                      {battery}%
+                      {battery !== null ? `${battery}%` : '—'}
                     </span>
-                    <span className="text-[10px] text-surface-500 font-medium">
-                      {battery > 30 ? 'ใช้ได้อีก ~4 วัน' : 'ควรนำไปชาร์จ'}
+                    <span className="text-[10px] text-surface-500 font-medium truncate">
+                      {battery === null
+                        ? 'รอข้อมูลบอร์ด'
+                        : !isOnline
+                          ? 'ค่าล่าสุดก่อนดับ'
+                          : battery > 30
+                            ? pet.device?.batteryVoltage
+                              ? `${pet.device.batteryVoltage.toFixed(2)}V`
+                              : 'แบตเตอรี่ปกติ'
+                            : 'ควรนำไปชาร์จ'}
                     </span>
                   </div>
 
@@ -270,7 +288,11 @@ export default function MyPetsPage() {
                       {isOnline ? 'ออนไลน์' : 'ออฟไลน์'}
                     </span>
                     <span className="text-[10px] text-surface-500 font-medium truncate">
-                      {isOnline ? 'เชื่อมต่อตลอดเวลา' : 'ปิดเครื่อง'}
+                      {isOnline
+                        ? `${pet.device?.networkType || 'WIFI'} • ${pet.device?.signalStrength ?? 0}%`
+                        : lastSeenAt
+                          ? formatTimeAgo(lastSeenAt, locale)
+                          : 'ไม่มีสัญญาณ'}
                     </span>
                   </div>
 
@@ -278,13 +300,27 @@ export default function MyPetsPage() {
                   <div className="p-3 rounded-2xl bg-surface-50 border border-surface-100 flex flex-col justify-between">
                     <span className="text-[11px] font-semibold text-surface-400 block flex items-center gap-1">
                       <Compass className="w-3.5 h-3.5 text-indigo-500" />
-                      ดาวเทียม
+                      ตำแหน่ง
                     </span>
                     <span className="text-sm font-bold text-surface-900 mt-1 block truncate">
-                      {isOnline ? 'แม่นยำสูง' : 'พักค้นหา'}
+                      {!isOnline
+                        ? 'ขาดการติดต่อ'
+                        : pet.latestLocation?.locationSource === 'WIFI'
+                          ? 'Wi-Fi ในอาคาร'
+                          : pet.latestLocation?.locationSource === 'BLE'
+                            ? 'Bluetooth BLE'
+                            : pet.device?.gpsStatus === 'SEARCHING'
+                              ? 'กำลังหาดาวเทียม'
+                              : 'GPS ดาวเทียม'}
                     </span>
                     <span className="text-[10px] text-surface-500 font-medium truncate">
-                      {isOnline ? 'พิกัดระดับเมตร' : 'ไม่มีสัญญาณ'}
+                      {!isOnline
+                        ? 'แสดงจุดล่าสุด'
+                        : pet.latestLocation?.satellites
+                          ? `${pet.latestLocation.satellites} ดาวเทียม`
+                          : pet.device?.gpsStatus === 'SEARCHING'
+                            ? 'อยู่ในอาคาร'
+                            : 'อัปเดตอัตโนมัติ'}
                     </span>
                   </div>
                 </div>

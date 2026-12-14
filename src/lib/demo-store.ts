@@ -1,4 +1,15 @@
-import { Pet, User, Device, SafeZone, LocationHistory, Alert, Vaccination, FoundPetReport, PublicPetProfile } from '@/types';
+import {
+  Pet,
+  User,
+  Device,
+  SafeZone,
+  LocationHistory,
+  Alert,
+  Vaccination,
+  FoundPetReport,
+  PublicPetProfile,
+  IndoorAnchorFingerprint,
+} from '@/types';
 import { DEMO_PETS } from '@/data/demo-pets';
 import { DEMO_USERS } from '@/data/demo-users';
 import { DEMO_DEVICES } from '@/data/demo-devices';
@@ -23,9 +34,34 @@ class DemoStore {
   private alerts: Alert[] = [];
   private vaccinations: Vaccination[] = [];
   private foundReports: FoundPetReport[] = [];
+  private indoorAnchors: IndoorAnchorFingerprint[] = [];
 
   constructor() {
     this.reset(true);
+  }
+
+  private computeDeviceOnline(device: Device): boolean {
+    if (!device.lastSeenAt) return false;
+    const seenMs = new Date(device.lastSeenAt).getTime();
+    if (!Number.isFinite(seenMs)) return false;
+    const maxSilentMs = Math.max(180_000, (device.updateIntervalSeconds || 60) * 3000);
+    return Date.now() - seenMs <= maxSilentMs;
+  }
+
+  private refreshOnlineStatus() {
+    for (const device of this.devices) {
+      device.isOnline = this.computeDeviceOnline(device);
+    }
+    for (const pet of this.pets) {
+      if (pet.deviceId) {
+        const linked = this.devices.find((d) => d.id === pet.deviceId);
+        if (linked) {
+          pet.device = linked;
+        }
+      } else if (pet.device) {
+        pet.device.isOnline = this.computeDeviceOnline(pet.device);
+      }
+    }
   }
 
   private saveState() {
@@ -36,6 +72,8 @@ class DemoStore {
       safeZones: this.safeZones,
       vaccinations: this.vaccinations,
       foundReports: this.foundReports,
+      indoorAnchors: this.indoorAnchors,
+      alerts: this.alerts,
     });
   }
 
@@ -54,6 +92,7 @@ class DemoStore {
         ? saved.vaccinations
         : JSON.parse(JSON.stringify(DEMO_VACCINATIONS));
       this.foundReports = Array.isArray(saved.foundReports) ? saved.foundReports : [];
+      this.indoorAnchors = Array.isArray(saved.indoorAnchors) ? saved.indoorAnchors : [];
     } else {
       this.pets = JSON.parse(JSON.stringify(DEMO_PETS));
       this.users = JSON.parse(JSON.stringify(DEMO_USERS));
@@ -61,6 +100,7 @@ class DemoStore {
       this.safeZones = JSON.parse(JSON.stringify(DEMO_SAFE_ZONES));
       this.vaccinations = JSON.parse(JSON.stringify(DEMO_VACCINATIONS));
       this.foundReports = [];
+      this.indoorAnchors = [];
     }
 
     const demoLocations: LocationHistory[] = JSON.parse(JSON.stringify(DEMO_ALL_LOCATIONS));
@@ -70,7 +110,9 @@ class DemoStore {
       ...demoLocations,
       ...persistedLocations.filter((location) => !knownIds.has(location.id)),
     ];
-    this.alerts = JSON.parse(JSON.stringify(DEMO_ALERTS));
+    this.alerts = Array.isArray(saved?.alerts)
+      ? saved.alerts
+      : JSON.parse(JSON.stringify(DEMO_ALERTS));
 
     for (const pet of this.pets) {
       const latest = this.locations
@@ -86,10 +128,11 @@ class DemoStore {
         device.batteryVoltage = latest.batteryVoltage ?? device.batteryVoltage;
         device.signalStrength = latest.signalStrength ?? device.signalStrength;
         device.lastSeenAt = latest.receivedAt || latest.timestamp;
-        device.isOnline = true;
+        device.isOnline = this.computeDeviceOnline(device);
         pet.device = device;
       }
     }
+    this.refreshOnlineStatus();
   }
 
   // --- Users ---
@@ -125,6 +168,7 @@ class DemoStore {
 
   // --- Pets ---
   public getPets(userId?: string): Pet[] {
+    this.refreshOnlineStatus();
     if (userId) {
       return this.pets.filter((p) => p.userId === userId);
     }
@@ -132,6 +176,7 @@ class DemoStore {
   }
 
   public getPetById(id: string): Pet | undefined {
+    this.refreshOnlineStatus();
     return this.pets.find((p) => p.id === id);
   }
 
@@ -248,6 +293,25 @@ class DemoStore {
       };
     }
 
+    // Enforce 1-to-1 device binding when deviceId changes
+    if (typeof updates.deviceId === 'string' && updates.deviceId.trim()) {
+      const targetDeviceId = updates.deviceId.trim();
+      this.pets.forEach((otherPet, otherIdx) => {
+        if (otherIdx !== idx && otherPet.deviceId === targetDeviceId) {
+          this.pets[otherIdx] = {
+            ...otherPet,
+            deviceId: undefined,
+            device: undefined,
+            updatedAt: new Date().toISOString(),
+          };
+        }
+      });
+      const linkedDevice = this.getDeviceById(targetDeviceId);
+      if (linkedDevice) {
+        this.pets[idx].device = linkedDevice;
+      }
+    }
+
     if (typeof updates.batterySaver === 'boolean' && this.pets[idx].deviceId) {
       const updatedDevice = this.updateDevice(this.pets[idx].deviceId!, {
         powerSaveMode: updates.batterySaver,
@@ -354,11 +418,55 @@ class DemoStore {
 
   // --- Devices ---
   public getDevices(): Device[] {
+    this.refreshOnlineStatus();
     return [...this.devices];
   }
 
   public getDeviceById(id: string): Device | undefined {
+    this.refreshOnlineStatus();
     return this.devices.find((d) => d.id === id);
+  }
+
+  // --- Indoor Anchors (Auto-learned BLE & Wi-Fi Fingerprints) ---
+  public getIndoorAnchorsByPetId(petId: string): IndoorAnchorFingerprint[] {
+    return this.indoorAnchors.filter((anchor) => anchor.petId === petId);
+  }
+
+  public upsertIndoorAnchor(anchor: Omit<IndoorAnchorFingerprint, 'id' | 'updatedAt'>): IndoorAnchorFingerprint {
+    const now = new Date().toISOString();
+    const existingIdx = this.indoorAnchors.findIndex(
+      (item) => item.petId === anchor.petId && item.label.toLowerCase() === anchor.label.toLowerCase()
+    );
+
+    if (existingIdx >= 0) {
+      const existing = this.indoorAnchors[existingIdx];
+      const mergedBle = Array.from(new Set([...existing.bleMacs, ...anchor.bleMacs])).slice(-24);
+      const mergedWifi = Array.from(new Set([...existing.wifiBssids, ...anchor.wifiBssids])).slice(-24);
+      this.indoorAnchors[existingIdx] = {
+        ...existing,
+        latitude: anchor.latitude,
+        longitude: anchor.longitude,
+        bleMacs: mergedBle,
+        wifiBssids: mergedWifi,
+        updatedAt: now,
+      };
+      this.saveState();
+      return this.indoorAnchors[existingIdx];
+    }
+
+    const created: IndoorAnchorFingerprint = {
+      id: `anchor_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      ...anchor,
+      bleMacs: Array.from(new Set(anchor.bleMacs)).slice(-24),
+      wifiBssids: Array.from(new Set(anchor.wifiBssids)).slice(-24),
+      updatedAt: now,
+    };
+    this.indoorAnchors.push(created);
+    if (this.indoorAnchors.length > 30) {
+      this.indoorAnchors = this.indoorAnchors.slice(-30);
+    }
+    this.saveState();
+    return created;
   }
 
   public getPetByDeviceId(deviceId: string): Pet | undefined {
@@ -384,13 +492,53 @@ class DemoStore {
     return [...this.alerts];
   }
 
+  public addAlert(
+    alert: Omit<Alert, 'id' | 'timestamp' | 'isRead'> & { timestamp?: string },
+    dedupeWindowMs = 5 * 60 * 1000
+  ): Alert | null {
+    const now = Date.now();
+    const recentDuplicate = this.alerts.find(
+      (existing) =>
+        existing.petId === alert.petId &&
+        existing.type === alert.type &&
+        now - new Date(existing.timestamp).getTime() < dedupeWindowMs
+    );
+    if (recentDuplicate) return null;
+
+    const created: Alert = {
+      ...alert,
+      id: `alt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      isRead: false,
+      timestamp: alert.timestamp || new Date(now).toISOString(),
+    };
+    this.alerts.unshift(created);
+    if (this.alerts.length > 50) {
+      this.alerts = this.alerts.slice(0, 50);
+    }
+    this.saveState();
+    return created;
+  }
+
   public markAlertAsRead(id: string): boolean {
     const alert = this.alerts.find((a) => a.id === id);
     if (alert) {
       alert.isRead = true;
+      this.saveState();
       return true;
     }
     return false;
+  }
+
+  public markAllAlertsAsRead(userId?: string): number {
+    let count = 0;
+    for (const alert of this.alerts) {
+      if ((!userId || alert.userId === userId) && !alert.isRead) {
+        alert.isRead = true;
+        count++;
+      }
+    }
+    if (count > 0) this.saveState();
+    return count;
   }
 
   public triggerSos(petId: string, location?: { latitude: number; longitude: number }): Alert {
@@ -434,11 +582,20 @@ class DemoStore {
   }
 }
 
+const DEMO_STORE_VERSION = 2;
+
 // Keep one store per Node.js process, including across independently bundled
-// Next.js route handlers and development hot reloads.
+// Next.js route handlers and development hot reloads (recreate when class version bumps).
 const globalForDemoStore = globalThis as typeof globalThis & {
   __pawsDemoStore?: DemoStore;
+  __pawsDemoStoreVersion?: number;
 };
 
-export const demoStore = globalForDemoStore.__pawsDemoStore ?? new DemoStore();
+export const demoStore =
+  globalForDemoStore.__pawsDemoStore &&
+  globalForDemoStore.__pawsDemoStoreVersion === DEMO_STORE_VERSION
+    ? globalForDemoStore.__pawsDemoStore
+    : new DemoStore();
+
 globalForDemoStore.__pawsDemoStore = demoStore;
+globalForDemoStore.__pawsDemoStoreVersion = DEMO_STORE_VERSION;

@@ -15,7 +15,7 @@ export interface PetMarkerProps {
 
 export const PetMarker = React.memo(function PetMarker({ pet, onClick, onSelectPet }: PetMarkerProps) {
   const loc = pet.latestLocation;
-  const isOnline = pet.device?.isOnline ?? true;
+  const isOnline = Boolean(pet.device?.isOnline);
   const isLost = pet.isLost;
 
   // Status Ring Color

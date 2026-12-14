@@ -34,12 +34,15 @@ export const TrackingMap = React.memo(function TrackingMap({
   const petLat = activePet?.latestLocation?.latitude;
   const petLng = activePet?.latestLocation?.longitude;
 
+  const fallbackZone = activePet?.safeZones?.[0];
   const center = useMemo<[number, number]>(
     () =>
       petLat !== undefined && petLng !== undefined
         ? [petLat, petLng]
-        : [13.7314, 100.559],
-    [petLat, petLng]
+        : fallbackZone
+          ? [fallbackZone.latitude, fallbackZone.longitude]
+          : [13.80272, 100.308128],
+    [petLat, petLng, fallbackZone]
   );
 
   const allZones = useMemo(

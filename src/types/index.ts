@@ -5,8 +5,45 @@
 export type Role = 'USER' | 'ADMIN';
 export type Gender = 'MALE' | 'FEMALE' | 'UNKNOWN';
 export type PetSpecies = 'DOG' | 'CAT' | 'OTHER';
-export type NetworkType = 'NB_IOT' | 'LTE_CAT_M1' | 'WIFI' | 'OFFLINE';
+export type NetworkType = 'NB_IOT' | 'LTE_CAT_M1' | 'WIFI' | 'BLUETOOTH' | 'OFFLINE';
 export type GpsStatus = 'FIX_3D' | 'FIX_2D' | 'SEARCHING' | 'OFFLINE';
+export type LocationSource = 'GPS' | 'BLE' | 'GPS_BLE' | 'WIFI';
+
+export interface NearbyBleDevice {
+  mac: string;
+  name?: string;
+  rssi: number;
+}
+
+export interface WifiAccessPoint {
+  macAddress: string;
+  ssid?: string;
+  signalStrength: number;
+  channel?: number;
+}
+
+export interface IndoorAnchorFingerprint {
+  id: string;
+  petId: string;
+  label: string;
+  latitude: number;
+  longitude: number;
+  bleMacs: string[];
+  wifiBssids: string[];
+  updatedAt: string;
+}
+
+export interface BluetoothTelemetry {
+  enabled?: boolean;
+  beaconName?: string;
+  deviceMac?: string;
+  anchorName?: string;
+  anchorMac?: string;
+  rssi?: number;
+  estimatedDistanceMeters?: number;
+  nearbyDevicesCount?: number;
+  nearbyDevices?: NearbyBleDevice[];
+}
 
 export type AlertType = 
   | 'ZONE_EXIT' 
@@ -58,6 +95,7 @@ export interface PetPhoto {
 // --- Device Entity (LILYGO T-SIM7080G-S3 ESP32-S3 IoT Tracker) ---
 export interface Device {
   id: string;
+  boxCode?: string;
   serialNumber: string;
   model: string; // e.g. "LILYGO T-SIM7080G-S3"
   imei?: string;
@@ -72,6 +110,8 @@ export interface Device {
   gpsStatus: GpsStatus;
   updateIntervalSeconds: number; // 10s out of zone, 300s in zone
   powerSaveMode: boolean;
+  locationSource?: LocationSource;
+  bluetooth?: BluetoothTelemetry;
   createdAt: string;
   updatedAt: string;
 }
@@ -109,6 +149,8 @@ export interface LocationHistory {
   batteryLevel: number;
   signalStrength?: number;
   eventType: LocationEventType;
+  locationSource?: LocationSource;
+  bluetooth?: BluetoothTelemetry;
   note?: string;
   timestamp: string;
   receivedAt?: string;

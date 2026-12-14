@@ -9,7 +9,7 @@ import { createPetSchema, CreatePetInput } from '@/schemas/pet.schema';
 import { usePets } from '@/hooks/use-pets';
 import { useLanguage } from '@/contexts/language-context';
 import { useToast } from '@/contexts/toast-context';
-import { DEMO_DEVICES } from '@/data/demo-devices';
+import { DEMO_DEVICES, resolveDeviceFromQrCode } from '@/data/demo-devices';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
@@ -802,12 +802,21 @@ export default function AddPetPage() {
         isOpen={showQrScanner}
         onClose={() => setShowQrScanner(false)}
         onScanned={(code) => {
-          setPairedBoxCode(code);
-          setValue('deviceId', DEMO_DEVICES[0].id);
+          const matchedDevice = resolveDeviceFromQrCode(code);
+          if (!matchedDevice) {
+            showToast({
+              type: 'warning',
+              title: 'ไม่พบรหัสปลอกคอนี้ในระบบ',
+              message: `ไม่พบอุปกรณ์ที่ตรงกับรหัส ${code} (ลองใช้ PAWS-BOX-8842A หรือ dev_lilygo_01)`,
+            });
+            return;
+          }
+          setPairedBoxCode(matchedDevice.boxCode || code);
+          setValue('deviceId', matchedDevice.id);
           showToast({
             type: 'success',
             title: 'สแกน QR ที่ตัวกล่องสำเร็จ',
-            message: `เชื่อมต่อปลอกคอรหัส ${code} เรียบร้อยแล้ว`,
+            message: `เชื่อมต่อปลอกคอ ${matchedDevice.boxCode || code} (${matchedDevice.id}) เรียบร้อยแล้ว`,
           });
         }}
       />

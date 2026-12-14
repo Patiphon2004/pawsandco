@@ -143,7 +143,11 @@ export function usePets() {
   );
 
   const updatePet = useCallback(
-    async (id: string, updates: any): Promise<{ success: boolean; data?: Pet; error?: string }> => {
+    async (
+      id: string,
+      updates: any,
+      options?: { silent?: boolean }
+    ): Promise<{ success: boolean; data?: Pet; error?: string }> => {
       try {
         const res = await api.updatePet(id, updates);
         if (res.success && res.data) {
@@ -153,11 +157,13 @@ export function usePets() {
             lastFingerprintRef.current = getPetsFingerprint(next);
             return next;
           });
-          showToast({
-            type: 'success',
-            title: 'อัปเดตข้อมูลสำเร็จ',
-            message: `บันทึกข้อมูลของ ${res.data.name} เรียบร้อยแล้ว`,
-          });
+          if (!options?.silent) {
+            showToast({
+              type: 'success',
+              title: 'อัปเดตข้อมูลสำเร็จ',
+              message: `บันทึกข้อมูลของ ${res.data.name} เรียบร้อยแล้ว`,
+            });
+          }
           return { success: true, data: res.data };
         }
         return { success: false, error: res.error };

@@ -29,6 +29,8 @@ services:
     restart: unless-stopped
     ports:
       - '3000:3000'
+    env_file:
+      - .env
     environment:
       - NEXT_PUBLIC_APP_NAME=Paws&Co.
       - NEXT_PUBLIC_APP_URL=http://localhost:3000
@@ -36,9 +38,20 @@ services:
       - NEXT_PUBLIC_DEFAULT_LANGUAGE=th
       - JWT_SECRET=pawsandco-docker-secret-key-2026
       - DATABASE_URL=postgresql://pawsandco:pawsandco@db:5432/pawsandco?schema=public
+    volumes:
+      - ./.runtime:/app/.runtime
     depends_on:
       db:
         condition: service_healthy
+
+  # Cloudflare Quick Tunnel (gives LILYGO board a public HTTPS URL regardless of PC IP changes)
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    container_name: pawsandco-tunnel
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://app:3000
+    depends_on:
+      - app
 
 volumes:
   postgres_data:

@@ -22,13 +22,13 @@ import {
   Signal,
   Zap,
 } from 'lucide-react';
-import { cn, calculateDistanceMeters } from '@/lib/utils';
+import { cn, calculateDistanceMeters, formatDistance, formatTimeAgo } from '@/lib/utils';
 import type { MapFocusCircle } from '@/components/map/leaflet-map-inner';
 
 export default function DashboardPage() {
   const { pets, isLoading, updatePet } = usePets();
   const { showToast } = useToast();
-  const [selectedPetId, setSelectedPetId] = useState('pet_mochi_01');
+  const [selectedPetId, setSelectedPetId] = useState('pet_piggy_01');
   const [sosPetId, setSosPetId] = useState<string | null>(null);
   const [showSafeZoneDialog, setShowSafeZoneDialog] = useState(false);
   const [focusTrigger, setFocusTrigger] = useState(0);
@@ -53,25 +53,40 @@ export default function DashboardPage() {
     [pets, selectedPetId]
   );
 
+  const activeBattery = activePet?.device?.batteryLevel ?? activePet?.latestLocation?.batteryLevel ?? null;
+  const activeBatteryVoltage = activePet?.device?.batteryVoltage ?? activePet?.latestLocation?.batteryVoltage ?? null;
+  const activeOnline = Boolean(activePet?.device?.isOnline);
+  const activeLastSeen = activePet?.device?.lastSeenAt || activePet?.latestLocation?.receivedAt || activePet?.latestLocation?.timestamp;
+
   const handleTogglePowerSave = async () => {
     if (!activePet) return;
     const nextState = !activePet.batterySaver;
-    await updatePet(activePet.id, { batterySaver: nextState });
+    await updatePet(activePet.id, { batterySaver: nextState }, { silent: true });
     showToast({
       type: 'info',
-      title: nextState ? 'เปิดโหมดประหยัดพลังงาน' : 'กลับสู่โหมดปกติ',
-      message: nextState
-        ? 'ปรับรอบการส่งพิกัดเพื่อประหยัดแบตเตอรี่'
-        : 'อัปเดตตำแหน่งสดทุก 10 วินาที',
+      title: nextState ? 'เปิดโหมดประหยัดพลังงานแล้ว' : 'ปิดโหมดประหยัดพลังงานแล้ว',
+      message: activeOnline
+        ? nextState
+          ? 'บอร์ดจะปรับรอบส่งเป็นทุก 5 นาทีในรอบซิงก์ถัดไป'
+          : 'บอร์ดจะอัปเดตตำแหน่งตามรอบปกติในรอบซิงก์ถัดไป'
+        : 'บันทึกค่าไว้ในระบบแล้ว แต่บอร์ดกำลังออฟไลน์ (จะซิงก์เมื่อบอร์ดกลับมาออนไลน์)',
     });
   };
 
   const handleRingBuzzer = () => {
     if (!activePet) return;
+    if (!activeOnline) {
+      showToast({
+        type: 'warning',
+        title: 'ไม่สามารถส่งคำสั่งได้ (บอร์ดออฟไลน์)',
+        message: `ปลอกคอของ ${activePet.name} ไม่ได้เชื่อมต่ออยู่ในขณะนี้ กรุณาตรวจสอบไฟเลี้ยงหรืออินเทอร์เน็ตของบอร์ด`,
+      });
+      return;
+    }
     showToast({
       type: 'info',
-      title: `ส่งเสียงเรียกปลอกคอ ${activePet.name}`,
-      message: 'ปลอกคอกำลังส่งเสียงบี๊บเพื่อช่วยให้คุณหาน้องเจอได้ง่ายขึ้น',
+      title: 'ยังไม่ได้ติดตั้งโมดูลลำโพง Buzzer บนบอร์ด',
+      message: 'บอร์ด LILYGO ต้นแบบปัจจุบันยังไม่มีลำโพง Buzzer ต่ออยู่ (รองรับเฉพาะการติดตาม GPS/BLE/Wi-Fi)',
     });
   };
 
@@ -81,7 +96,9 @@ export default function DashboardPage() {
     showToast({
       type: 'info',
       title: 'โฟกัสตำแหน่ง',
-      message: `เลื่อนแผนที่ไปยังตำแหน่งล่าสุดของ ${activePet.name}`,
+      message: activePet.latestLocation
+        ? `เลื่อนแผนที่ไปยังตำแหน่งล่าสุดของ ${activePet.name}`
+        : `ยังไม่มีพิกัดล่าสุดของ ${activePet.name}`,
     });
   };
 
@@ -89,7 +106,7 @@ export default function DashboardPage() {
     if (!activePet) return;
     if (activePet.isLost) {
       // Turn off emergency mode
-      await updatePet(activePet.id, { isLost: false });
+      await updatePet(activePet.id, { isLost: false }, { silent: true });
       showToast({
         type: 'success',
         title: 'ยกเลิกโหมดฉุกเฉินแล้ว',
@@ -104,29 +121,44 @@ export default function DashboardPage() {
   const handleConfirmSos = async () => {
     if (!sosPetId) return;
     const targetPet = pets.find((pet) => pet.id === sosPetId);
-    await updatePet(sosPetId, { isLost: true });
+    await updatePet(sosPetId, { isLost: true }, { silent: true });
     setSosPetId(null);
     showToast({
       type: 'error',
       title: 'เปิดโหมดตามหาน้องแล้ว',
-      message: `ระบบเพิ่มความถี่การส่งพิกัดของ ${targetPet?.name || 'น้อง'} เพื่อช่วยค้นหาทันที`,
+      message: activeOnline
+        ? `บอร์ดของ ${targetPet?.name || 'น้อง'} จะเร่งรอบส่งพิกัดฉุกเฉิน และหน้า QR Tag แสดงประกาศตามหาด่วนแล้ว`
+        : `หน้า QR Tag แสดงประกาศตามหาด่วนแล้ว (บอร์ดกำลังออฟไลน์ จะเร่งรอบส่งทันทีที่กลับมาเชื่อมต่อ)`,
       duration: 6000,
     });
   };
 
-  const activeBattery = activePet?.device?.batteryLevel ?? activePet?.latestLocation?.batteryLevel ?? 80;
-  const activeOnline = activePet?.device?.isOnline ?? true;
-  const primarySafeZone = useMemo(() => {
+  const safeZoneStatus = useMemo(() => {
     const activeSafeZones = (activePet?.safeZones || []).filter((z) => z.isActive);
-    if (activeSafeZones.length === 0) return undefined;
-    const petLat = activePet?.latestLocation?.latitude ?? 13.7314;
-    const petLng = activePet?.latestLocation?.longitude ?? 100.559;
-    return [...activeSafeZones].sort((a, b) => {
-      const distA = calculateDistanceMeters(petLat, petLng, a.latitude, a.longitude);
-      const distB = calculateDistanceMeters(petLat, petLng, b.latitude, b.longitude);
-      return distA - distB;
-    })[0];
-  }, [activePet?.safeZones, activePet?.latestLocation?.latitude, activePet?.latestLocation?.longitude]);
+    if (activeSafeZones.length === 0) return null;
+    const loc = activePet?.latestLocation;
+    if (!loc) {
+      return {
+        zone: activeSafeZones[0],
+        distanceMeters: null as number | null,
+        isInside: null as boolean | null,
+      };
+    }
+    const ranked = activeSafeZones
+      .map((zone) => ({
+        zone,
+        distanceMeters: calculateDistanceMeters(loc.latitude, loc.longitude, zone.latitude, zone.longitude),
+      }))
+      .sort((a, b) => a.distanceMeters - b.distanceMeters);
+    const nearest = ranked[0];
+    return {
+      zone: nearest.zone,
+      distanceMeters: nearest.distanceMeters,
+      isInside: nearest.distanceMeters <= nearest.zone.radius,
+    };
+  }, [activePet?.safeZones, activePet?.latestLocation]);
+
+  const primarySafeZone = safeZoneStatus?.zone;
 
   return (
     <div className="space-y-4 text-neutral-900 selection:bg-neutral-900 selection:text-white">
@@ -158,14 +190,23 @@ export default function DashboardPage() {
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         {/* ================= LEFT: EXPANSIVE LIVE MAP ================= */}
         <div className="lg:col-span-7 xl:col-span-8 bg-white rounded-3xl border border-neutral-200/80 shadow-[0_2px_12px_rgba(0,0,0,0.03)] overflow-hidden relative flex flex-col min-h-[520px] lg:min-h-[620px]">
-          {/* Top Floating Map Badge (Positioned Top-Right so it doesn't overlap Leaflet Zoom controls) */}
+          {/* Top Floating Map Badge (Reflects real online/offline status) */}
           <div className="absolute top-4 right-4 z-20 pointer-events-none">
             <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/95 backdrop-blur-md border border-neutral-200/80 shadow-xs text-xs font-semibold text-neutral-800">
-              <span className="relative flex h-2 w-2">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-              </span>
-              <span>กำลังติดตามสด</span>
+              {activeOnline ? (
+                <>
+                  <span className="relative flex h-2 w-2">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                    <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                  </span>
+                  <span>กำลังติดตามสด</span>
+                </>
+              ) : (
+                <>
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500"></span>
+                  <span className="text-amber-800">บอร์ดออฟไลน์ (ตำแหน่งล่าสุด)</span>
+                </>
+              )}
             </div>
           </div>
 
@@ -187,11 +228,24 @@ export default function DashboardPage() {
               <div className="flex items-center gap-2 min-w-0">
                 <MapPin className="w-4 h-4 text-neutral-600 flex-shrink-0" />
                 <span className="font-semibold text-neutral-800 truncate">
-                  {activePet?.latestLocation?.address || 'เลขที่ 88/1 ถนนสุขุมวิท 21, วัฒนา กรุงเทพฯ'}
+                  {activePet?.latestLocation
+                    ? activePet.latestLocation.address ||
+                      `พิกัดจริง: ${activePet.latestLocation.latitude.toFixed(6)}, ${activePet.latestLocation.longitude.toFixed(6)} (${
+                        activePet.latestLocation.locationSource === 'BLE'
+                          ? 'Bluetooth BLE อัตโนมัติ'
+                          : activePet.latestLocation.locationSource === 'WIFI'
+                            ? 'Wi-Fi ในอาคารอัตโนมัติ'
+                            : activePet.latestLocation.locationSource === 'GPS_BLE'
+                              ? 'GPS + Bluetooth'
+                              : 'GPS ดาวเทียม'
+                      })`
+                    : 'รอรับพิกัดจริงจากบอร์ด LILYGO T-SIM7080G-S3...'}
                 </span>
               </div>
               <span className="text-[11px] text-neutral-500 flex-shrink-0 font-medium">
-                อัปเดตเมื่อสักครู่
+                {activePet?.latestLocation?.timestamp
+                  ? `อัปเดต ${new Date(activePet.latestLocation.timestamp).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })} ${new Date(activePet.latestLocation.timestamp).toLocaleTimeString('th-TH')} (${formatTimeAgo(activePet.latestLocation.timestamp, 'th')})`
+                  : 'ยังไม่มีพิกัด'}
               </span>
             </div>
           </div>
@@ -224,7 +278,7 @@ export default function DashboardPage() {
                         'w-2 h-2 rounded-full flex-shrink-0',
                         pet.isLost
                           ? 'bg-red-500'
-                          : pet.device?.isOnline ?? true
+                          : Boolean(pet.device?.isOnline)
                           ? 'bg-emerald-500'
                           : 'bg-neutral-300'
                       )}
@@ -272,23 +326,43 @@ export default function DashboardPage() {
                 {activePet.breed}
               </p>
 
-              {/* Main Status Chip */}
+              {/* Main Status Chip (Evaluated from real Haversine distance) */}
               <div className="mt-3 flex justify-center">
                 {activePet.isLost ? (
                   <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-red-50 text-red-700 border border-red-200">
                     <AlertTriangle className="w-3.5 h-3.5" />
                     กำลังค้นหา / โหมดฉุกเฉิน
                   </span>
-                ) : primarySafeZone ? (
+                ) : safeZoneStatus ? (
                   <button
                     type="button"
                     onClick={() => setShowSafeZoneDialog(true)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200/80 transition"
+                    className={cn(
+                      'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border transition',
+                      safeZoneStatus.isInside === false
+                        ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
+                        : safeZoneStatus.isInside === true
+                          ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200/80'
+                          : 'bg-neutral-100 hover:bg-neutral-200 text-neutral-700 border-neutral-200'
+                    )}
                     title="คลิกเพื่อปรับรัศมีพื้นที่ปลอดภัย"
                   >
-                    <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                    <span
+                      className={cn(
+                        'w-2 h-2 rounded-full',
+                        safeZoneStatus.isInside === false
+                          ? 'bg-amber-500'
+                          : safeZoneStatus.isInside === true
+                            ? 'bg-emerald-500'
+                            : 'bg-neutral-400'
+                      )}
+                    />
                     <span>
-                      {primarySafeZone.name} (รัศมี {primarySafeZone.radius.toLocaleString()} ม.)
+                      {safeZoneStatus.isInside === false && safeZoneStatus.distanceMeters !== null
+                        ? `อยู่นอกเขต ${safeZoneStatus.zone.name} (ห่าง ${formatDistance(safeZoneStatus.distanceMeters)})`
+                        : safeZoneStatus.isInside === true && safeZoneStatus.distanceMeters !== null
+                          ? `อยู่ในเขต ${safeZoneStatus.zone.name} (ห่าง ${formatDistance(safeZoneStatus.distanceMeters)})`
+                          : `${safeZoneStatus.zone.name} (รัศมี ${safeZoneStatus.zone.radius.toLocaleString()} ม. — รอพิกัด)`}
                     </span>
                   </button>
                 ) : (
@@ -303,31 +377,54 @@ export default function DashboardPage() {
                 )}
               </div>
 
-              {/* 2 Clean Stat Boxes */}
+              {/* 2 Clean Stat Boxes (100% Real Telemetry) */}
               <div className="grid grid-cols-2 gap-3 mt-5 text-left">
                 <div className="p-3.5 rounded-2xl bg-neutral-50/80 border border-neutral-200/70">
                   <div className="flex items-center justify-between text-xs text-neutral-500">
                     <span>แบตเตอรี่</span>
-                    <Battery className="w-4 h-4 text-emerald-600" />
+                    <Battery
+                      className={cn(
+                        'w-4 h-4',
+                        activeBattery === null
+                          ? 'text-neutral-400'
+                          : activeBattery > 20
+                            ? 'text-emerald-600'
+                            : 'text-amber-600'
+                      )}
+                    />
                   </div>
                   <p className="text-lg font-extrabold text-neutral-900 mt-1">
-                    {activeBattery}%
+                    {activeBattery !== null ? `${activeBattery}%` : '—'}
                   </p>
-                  <p className="text-[10px] text-neutral-500 mt-0.5 font-medium">
-                    {activeBattery > 20 ? 'ใช้งานได้อีก 3 วัน' : 'ควรชาร์จไฟ'}
+                  <p className="text-[10px] text-neutral-500 mt-0.5 font-medium truncate">
+                    {activeBattery === null
+                      ? 'รอข้อมูลจากบอร์ด'
+                      : !activeOnline
+                        ? `ค่าล่าสุด${activeBatteryVoltage ? ` (${activeBatteryVoltage.toFixed(2)}V)` : ''}`
+                        : activeBattery <= 20
+                          ? 'ควรชาร์จไฟทันที'
+                          : activeBatteryVoltage
+                            ? `แรงดัน ${activeBatteryVoltage.toFixed(2)}V`
+                            : 'แบตเตอรี่ปกติ'}
                   </p>
                 </div>
 
                 <div className="p-3.5 rounded-2xl bg-neutral-50/80 border border-neutral-200/70">
                   <div className="flex items-center justify-between text-xs text-neutral-500">
                     <span>สัญญาณ</span>
-                    <Signal className="w-4 h-4 text-blue-600" />
+                    <Signal className={cn('w-4 h-4', activeOnline ? 'text-blue-600' : 'text-neutral-400')} />
                   </div>
                   <p className="text-lg font-extrabold text-neutral-900 mt-1">
-                    {activeOnline ? 'ปกติ' : 'ออฟไลน์'}
+                    {activeOnline ? 'ออนไลน์' : 'ออฟไลน์'}
                   </p>
-                  <p className="text-[10px] text-neutral-500 mt-0.5 font-medium">
-                    {activeOnline ? 'เชื่อมต่อออนไลน์' : 'ไม่มีสัญญาณ'}
+                  <p className="text-[10px] text-neutral-500 mt-0.5 font-medium truncate">
+                    {activeOnline
+                      ? activePet.device?.gpsStatus === 'SEARCHING'
+                        ? 'ออนไลน์ (กำลังหา GPS/ในอาคาร)'
+                        : `${activePet.device?.networkType || 'WIFI'} • ${activePet.device?.signalStrength ?? 0}%`
+                      : activeLastSeen
+                        ? `ขาดสัญญาณ (${formatTimeAgo(activeLastSeen, 'th')})`
+                        : 'ยังไม่ได้รับสัญญาณ'}
                   </p>
                 </div>
               </div>

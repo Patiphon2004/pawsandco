@@ -1091,7 +1091,7 @@ export default function AdminPage() {
                 </thead>
                 <tbody className="divide-y divide-surface-100">
                   {DEMO_PETS.map((p) => {
-                    const isOnline = p.device?.isOnline ?? true;
+                    const isOnline = Boolean(p.device?.isOnline);
                     return (
                       <tr key={p.id} className="hover:bg-surface-50/50">
                         <td className="py-3 px-4 font-bold text-surface-900 flex items-center gap-2">

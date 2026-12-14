@@ -15,7 +15,7 @@ import {
   PawPrint,
 } from 'lucide-react';
 import { cn, formatTimeAgo } from '@/lib/utils';
-import { DEMO_ALERTS } from '@/data/demo-alerts';
+import type { Alert, Pet } from '@/types';
 
 export const Header = React.memo(function Header() {
   const { user, logout } = useAuth();
@@ -23,8 +23,53 @@ export const Header = React.memo(function Header() {
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [showLangMenu, setShowLangMenu] = useState(false);
   const [showAlertMenu, setShowAlertMenu] = useState(false);
-  const [alerts, setAlerts] = useState(DEMO_ALERTS);
+  const [alerts, setAlerts] = useState<Alert[]>([]);
+  const [onlineDevicesCount, setOnlineDevicesCount] = useState<number | null>(null);
+  const [totalDevicesCount, setTotalDevicesCount] = useState<number>(0);
   const headerRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    let active = true;
+
+    const refreshHeaderStatus = async () => {
+      try {
+        const [alertsRes, petsRes] = await Promise.all([
+          fetch('/api/alerts', { cache: 'no-store' }),
+          fetch('/api/pets', { cache: 'no-store' }),
+        ]);
+
+        if (!active) return;
+
+        if (alertsRes.ok) {
+          const json = await alertsRes.json();
+          if (json.success && Array.isArray(json.data)) {
+            setAlerts(json.data);
+          }
+        }
+        if (petsRes.ok) {
+          const json = await petsRes.json();
+          if (json.success && Array.isArray(json.data)) {
+            const pets = json.data as Pet[];
+            const withDevice = pets.filter((p) => Boolean(p.device));
+            setTotalDevicesCount(withDevice.length);
+            setOnlineDevicesCount(withDevice.filter((p) => Boolean(p.device?.isOnline)).length);
+          }
+        }
+      } catch {
+        // Ignore transient network errors
+      }
+    };
+
+    void refreshHeaderStatus();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void refreshHeaderStatus();
+    }, 15_000);
+
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
 
   useEffect(() => {
     if (!showUserMenu && !showLangMenu && !showAlertMenu) return;
@@ -54,8 +99,13 @@ export const Header = React.memo(function Header() {
 
   const unreadAlertsCount = alerts.filter((a) => !a.isRead).length;
 
-  const markAllAsRead = () => {
+  const markAllAsRead = async () => {
     setAlerts((prev) => prev.map((a) => ({ ...a, isRead: true })));
+    try {
+      await fetch('/api/alerts', { method: 'PATCH' });
+    } catch {
+      // Ignore network error
+    }
   };
 
   return (
@@ -74,10 +124,27 @@ export const Header = React.memo(function Header() {
           </span>
         </Link>
 
-        {/* System Status Badge */}
+        {/* System Status Badge (Reflects real live device status) */}
         <div className="hidden sm:inline-flex items-center gap-2 px-3 py-1 rounded-full bg-neutral-100 border border-neutral-200/80 text-xs font-medium text-neutral-700">
-          <span className="h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-emerald-200" />
-          <span>IoT System Active</span>
+          <span
+            className={cn(
+              'h-2 w-2 rounded-full',
+              onlineDevicesCount === null
+                ? 'bg-neutral-400'
+                : onlineDevicesCount > 0
+                  ? 'bg-emerald-500 ring-2 ring-emerald-200'
+                  : 'bg-amber-500 ring-2 ring-amber-200'
+            )}
+          />
+          <span>
+            {onlineDevicesCount === null
+              ? 'กำลังตรวจสถานะบอร์ด...'
+              : onlineDevicesCount > 0
+                ? `บอร์ดออนไลน์ (${onlineDevicesCount}/${totalDevicesCount})`
+                : totalDevicesCount > 0
+                  ? 'บอร์ดออฟไลน์ (รอสัญญาณ)'
+                  : 'ยังไม่ได้จับคู่บอร์ด'}
+          </span>
         </div>
       </div>
 

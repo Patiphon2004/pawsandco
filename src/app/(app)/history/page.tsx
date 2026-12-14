@@ -44,8 +44,8 @@ function getEventPresentation(event: LocationHistory) {
 export default function HistoryPage() {
   const { pets } = usePets();
   const { t, locale } = useLanguage();
-  const [selectedPetId, setSelectedPetId] = useState('pet_mochi_01');
-  const [selectedDate, setSelectedDate] = useState('2026-08-25');
+  const [selectedPetId, setSelectedPetId] = useState('pet_piggy_01');
+  const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().slice(0, 10));
   
   // Sheet mode: 'collapsed' (slides down, compact bar), 'peek' (half), 'expanded' (full)
   const [sheetMode, setSheetMode] = useState<SheetMode>('peek');

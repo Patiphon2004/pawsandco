@@ -1,16 +1,19 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { DEMO_DEVICES } from '@/data/demo-devices';
+import { DEMO_DEVICES, resolveDeviceFromQrCode } from '@/data/demo-devices';
 import { usePets } from '@/hooks/use-pets';
 import { useToast } from '@/contexts/toast-context';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog } from '@/components/ui/dialog';
+import { QrBoxScannerDialog } from '@/components/pets/qr-box-scanner-dialog';
 import {
   Battery,
+  Bluetooth,
   Plus,
+  QrCode,
   HelpCircle,
   Volume2,
   RotateCcw,
@@ -28,7 +31,7 @@ import {
   Clock,
   Compass,
 } from 'lucide-react';
-import { cn } from '@/lib/utils';
+import { cn, formatTimeAgo } from '@/lib/utils';
 
 // ================= CUSTOMER-FRIENDLY COLLAR FEATURES =================
 interface CollarFeature {
@@ -139,10 +142,11 @@ const COLLAR_FAQS: FaqItem[] = [
 
 export default function HardwarePage() {
   const { showToast } = useToast();
-  const { pets } = usePets();
+  const { pets, updatePet, refreshPets } = usePets();
 
   const [devices] = useState(DEMO_DEVICES);
   const [showPairModal, setShowPairModal] = useState(false);
+  const [showQrScanner, setShowQrScanner] = useState(false);
   const [collarCodeInput, setCollarCodeInput] = useState('');
   const [selectedPetId, setSelectedPetId] = useState('');
   const [isPairing, setIsPairing] = useState(false);
@@ -181,54 +185,98 @@ export default function HardwarePage() {
     setOpenFaqs((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  const handleTriggerBeep = (petName: string) => {
-    showToast({
-      type: 'info',
-      title: 'ส่งเสียงเรียกน้องหมาแล้ว',
-      message: `สั่งให้ปลอกคอของน้อง ${petName} ส่งเสียงร้องเตือนเรียบร้อยแล้ว`,
-    });
-  };
-
-  const handleToggleNightLight = (devId: string, petName: string) => {
-    const newState = !activeLights[devId];
-    setActiveLights((prev) => ({ ...prev, [devId]: newState }));
-    showToast({
-      type: newState ? 'success' : 'info',
-      title: newState ? 'เปิดไฟส่องสว่างแล้ว' : 'ปิดไฟส่องสว่างแล้ว',
-      message: newState
-        ? `เปิดไฟ LED ปลอกคอของ ${petName} เพื่อความปลอดภัยตอนกลางคืน`
-        : `ปิดไฟปลอกคอของ ${petName} เรียบร้อยแล้ว`,
-    });
-  };
-
-  const handleRestartCollar = (petName: string) => {
-    showToast({
-      type: 'info',
-      title: 'รีเฟรชการเชื่อมต่อ',
-      message: `สั่งรีเฟรชสัญญาณปลอกคอของ ${petName} ให้จับสัญญาณใหม่แล้วครับ`,
-    });
-  };
-
-  const handlePairCollar = () => {
-    if (!collarCodeInput.trim()) {
+  const handleTriggerBeep = (petName: string, isOnline: boolean) => {
+    if (!isOnline) {
       showToast({
         type: 'warning',
-        message: 'กรุณากรอกรหัสปลอกคอ 8 หลัก หรือสแกนจากกล่องสินค้า',
+        title: 'ปลอกคอกำลังออฟไลน์',
+        message: `ไม่สามารถส่งคำสั่งหาปลอกคอของ ${petName} ได้ เนื่องจากบอร์ดขาดการเชื่อมต่อ`,
+      });
+      return;
+    }
+    showToast({
+      type: 'info',
+      title: 'ยังไม่ได้ติดตั้งโมดูลลำโพง Buzzer บนบอร์ด',
+      message: 'บอร์ด LILYGO ต้นแบบปัจจุบันยังไม่มีลำโพง Buzzer ต่ออยู่ จึงยังไม่สามารถส่งเสียงได้จริง',
+    });
+  };
+
+  const handleToggleNightLight = (_devId: string, petName: string, isOnline: boolean) => {
+    if (!isOnline) {
+      showToast({
+        type: 'warning',
+        title: 'ปลอกคอกำลังออฟไลน์',
+        message: `ไม่สามารถสั่งเปิด/ปิดไฟปลอกคอของ ${petName} ได้ในขณะนี้`,
+      });
+      return;
+    }
+    showToast({
+      type: 'info',
+      title: 'ยังไม่ได้ติดตั้งโมดูลไฟ LED WS2812B',
+      message: 'บอร์ดต้นแบบปัจจุบันยังไม่ได้ต่อหลอดไฟ WS2812B เพิ่มเติม จึงยังไม่สามารถสั่งเปิดไฟจากเว็บได้จริง',
+    });
+  };
+
+  const handleRestartCollar = async (petName: string, isOnline: boolean) => {
+    await refreshPets();
+    showToast({
+      type: isOnline ? 'success' : 'warning',
+      title: 'รีเฟรชข้อมูลสถานะแล้ว',
+      message: isOnline
+        ? `ดึงสถานะล่าสุดของปลอกคอ ${petName} จากเซิร์ฟเวอร์เรียบร้อยแล้ว`
+        : `รีเฟรชแล้ว — ปลอกคอของ ${petName} ยังออฟไลน์อยู่ กรุณาตรวจสอบ Wi-Fi/ซิม หรือไฟเลี้ยงบอร์ด`,
+    });
+  };
+
+  const handlePairCollar = async () => {
+    const code = collarCodeInput.trim();
+    if (!code) {
+      showToast({
+        type: 'warning',
+        message: 'กรุณากรอกรหัสปลอกคอ หรือสแกน QR Code จากกล่องสินค้า',
+      });
+      return;
+    }
+
+    const matchedDevice = resolveDeviceFromQrCode(code, devices);
+    if (!matchedDevice) {
+      showToast({
+        type: 'error',
+        title: 'ไม่พบรหัสปลอกคอในระบบ',
+        message: `ไม่พบบอร์ดที่ตรงกับรหัส "${code}" (เช่น PAWS-BOX-8842A หรือ dev_lilygo_01)`,
+      });
+      return;
+    }
+
+    if (!selectedPetId) {
+      showToast({
+        type: 'warning',
+        message: 'กรุณาเลือกน้องหมาที่ต้องการผูกกับปลอกคอนี้',
       });
       return;
     }
 
     setIsPairing(true);
-    setTimeout(() => {
+    try {
+      const res = await updatePet(selectedPetId, { deviceId: matchedDevice.id });
+      if (res.success) {
+        setShowPairModal(false);
+        setCollarCodeInput('');
+        showToast({
+          type: 'success',
+          title: 'เชื่อมต่อปลอกคอสำเร็จ!',
+          message: `ผูกบอร์ด ${matchedDevice.boxCode || matchedDevice.id} (${matchedDevice.serialNumber}) เรียบร้อยแล้ว`,
+        });
+      } else {
+        showToast({
+          type: 'error',
+          title: 'เชื่อมต่อไม่สำเร็จ',
+          message: res.error || 'ไม่สามารถบันทึกการผูกปลอกคอได้',
+        });
+      }
+    } finally {
       setIsPairing(false);
-      setShowPairModal(false);
-      setCollarCodeInput('');
-      showToast({
-        type: 'success',
-        title: 'เชื่อมต่อปลอกคอสำเร็จ!',
-        message: 'ปลอกคอเชื่อมต่อเข้ากับระบบและพร้อมดูแลน้องหมาแล้วครับ',
-      });
-    }, 900);
+    }
   };
 
   return (
@@ -360,17 +408,41 @@ export default function HardwarePage() {
                           <Battery className="w-3.5 h-3.5 text-emerald-500" /> แบตเตอรี่คงเหลือ
                         </span>
                         <span className="text-sm font-bold text-surface-900 mt-1 block">
-                          {liveDev.batteryLevel}% {liveDev.batteryLevel > 30 ? '(ใช้ได้อีก ~4 วัน)' : '(ควรชาร์จ)'}
+                          {liveDev.batteryLevel}%{' '}
+                          {!liveDev.isOnline
+                            ? '(ค่าล่าสุดก่อนออฟไลน์)'
+                            : liveDev.batteryLevel <= 20
+                              ? '(ควรชาร์จ)'
+                              : liveDev.batteryVoltage
+                                ? `(${liveDev.batteryVoltage.toFixed(2)}V)`
+                                : ''}
                         </span>
                       </div>
 
                       <div className="p-3.5 rounded-xl bg-surface-50 border border-surface-100/90">
                         <span className="text-[11px] font-semibold text-surface-500 block flex items-center gap-1">
-                          <Compass className="w-3.5 h-3.5 text-indigo-500" /> พิกัดดาวเทียม
+                          <Compass className="w-3.5 h-3.5 text-indigo-500" /> ระบบระบุตำแหน่ง
                         </span>
                         <span className="text-sm font-bold text-surface-900 mt-1 block">
-                          {liveDev.isOnline ? 'ระบุตำแหน่งแม่นยำ' : 'กำลังค้นหาสัญญาณ'}
+                          {!liveDev.isOnline
+                            ? 'ออฟไลน์ (ไม่มีสัญญาณ)'
+                            : liveDev.locationSource === 'BLE'
+                              ? 'Bluetooth BLE อัตโนมัติ'
+                              : liveDev.locationSource === 'WIFI'
+                                ? 'Wi-Fi ในอาคารอัตโนมัติ'
+                                : liveDev.locationSource === 'GPS_BLE'
+                                  ? 'GPS ดาวเทียม + BLE'
+                                  : liveDev.gpsStatus === 'SEARCHING'
+                                    ? 'กำลังค้นหาดาวเทียม (ในอาคาร)'
+                                    : 'GPS ดาวเทียม'}
                         </span>
+                        {liveDev.bluetooth?.beaconName && (
+                          <span className="text-[11px] text-sky-600 mt-0.5 flex items-center gap-1">
+                            <Bluetooth className="w-3 h-3" />
+                            {liveDev.bluetooth.beaconName}
+                            {typeof liveDev.bluetooth.rssi === 'number' ? ` (${liveDev.bluetooth.rssi} dBm)` : ''}
+                          </span>
+                        )}
                       </div>
 
                       <div className="p-3.5 rounded-xl bg-surface-50 border border-surface-100/90">
@@ -378,7 +450,11 @@ export default function HardwarePage() {
                           <Wifi className="w-3.5 h-3.5 text-sky-500" /> การเชื่อมต่อ
                         </span>
                         <span className="text-sm font-bold text-surface-900 mt-1 block">
-                          {liveDev.isOnline ? 'ออนไลน์ตลอดเวลา' : 'พักการส่งข้อมูล'}
+                          {liveDev.isOnline
+                            ? `${liveDev.networkType} (${liveDev.signalStrength}%)`
+                            : liveDev.lastSeenAt
+                              ? `ออฟไลน์ (${formatTimeAgo(liveDev.lastSeenAt, 'th')})`
+                              : 'ยังไม่เคยเชื่อมต่อ'}
                         </span>
                       </div>
 
@@ -402,7 +478,7 @@ export default function HardwarePage() {
                         {/* Beep Sound */}
                         <button
                           type="button"
-                          onClick={() => handleTriggerBeep(pet?.name || 'สัตว์เลี้ยง')}
+                          onClick={() => handleTriggerBeep(pet?.name || 'สัตว์เลี้ยง', Boolean(liveDev.isOnline))}
                           className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-surface-100 hover:bg-surface-200 text-surface-800 font-bold text-xs transition active:scale-95 shadow-sm"
                         >
                           <Volume2 className="w-4 h-4 text-primary-600" />
@@ -412,7 +488,7 @@ export default function HardwarePage() {
                         {/* Night Light */}
                         <button
                           type="button"
-                          onClick={() => handleToggleNightLight(dev.id, pet?.name || 'สัตว์เลี้ยง')}
+                          onClick={() => handleToggleNightLight(dev.id, pet?.name || 'สัตว์เลี้ยง', Boolean(liveDev.isOnline))}
                           className={cn(
                             'inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl font-bold text-xs transition active:scale-95 shadow-sm border',
                             isLightOn
@@ -429,12 +505,12 @@ export default function HardwarePage() {
                         {/* Refresh Signal */}
                         <button
                           type="button"
-                          onClick={() => handleRestartCollar(pet?.name || 'สัตว์เลี้ยง')}
+                          onClick={() => void handleRestartCollar(pet?.name || 'สัตว์เลี้ยง', Boolean(liveDev.isOnline))}
                           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-surface-200 hover:bg-surface-50 text-surface-600 font-semibold text-xs transition active:scale-95"
-                          title="สั่งให้อุปกรณ์รีเฟรชสัญญาณใหม่"
+                          title="ดึงสถานะล่าสุดจากเซิร์ฟเวอร์"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
-                          <span>รีเฟรชสัญญาณ</span>
+                          <span>รีเฟรชสถานะ</span>
                         </button>
                       </div>
                     </div>
@@ -616,12 +692,24 @@ export default function HardwarePage() {
               </select>
             </div>
 
-            <Input
-              label="รหัสปลอกคอ (ตัวเลข 8 หลัก) *"
-              placeholder="เช่น 7080-8842 หรือดูที่สติกเกอร์ใต้เครื่อง"
-              value={collarCodeInput}
-              onChange={(e) => setCollarCodeInput(e.target.value)}
-            />
+            <div className="space-y-2">
+              <Input
+                label="รหัสปลอกคอ / รหัส QR ข้างกล่อง *"
+                placeholder="เช่น PAWS-BOX-8842A หรือ dev_lilygo_01"
+                value={collarCodeInput}
+                onChange={(e) => setCollarCodeInput(e.target.value)}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                leftIcon={<QrCode className="w-4 h-4 text-primary-600" />}
+                onClick={() => setShowQrScanner(true)}
+                className="w-full"
+              >
+                เปิดกล้องสแกน QR Code ที่กล่องปลอกคอ
+              </Button>
+            </div>
 
             <div className="pt-2 flex justify-end gap-2">
               <Button variant="outline" onClick={() => setShowPairModal(false)}>
@@ -639,6 +727,19 @@ export default function HardwarePage() {
           </div>
         </Dialog>
       )}
+
+      <QrBoxScannerDialog
+        isOpen={showQrScanner}
+        onClose={() => setShowQrScanner(false)}
+        onScanned={(code) => {
+          setCollarCodeInput(code);
+          showToast({
+            type: 'info',
+            title: 'อ่านรหัส QR สำเร็จ',
+            message: `พบรหัส ${code} — กด "เชื่อมต่อปลอกคอ" เพื่อยืนยัน`,
+          });
+        }}
+      />
     </div>
   );
 }
